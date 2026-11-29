@@ -1,4 +1,4 @@
-"""Alert -> context -> signals -> local LLM -> guarded proposal -> notify + audit."""
+"""Alert -> context -> signals -> local LLM -> cloud second opinion -> deep investigation -> guarded proposal."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from .collectors import Collector, Window
 from .collectors.base import workload_from_pod
 from .confidence import assess
 from .config import Settings
-from .llm import LLMClient, build_messages
+from .llm import LLMClient, answer_schema, build_messages
 from .models import (
     Alert,
     Category,
@@ -31,8 +31,9 @@ from .models import (
     utcnow,
 )
 from .notify import Notifier
-from .preprocess import detect_signals, deterministic_rca, render_context, summarize_logs
-from .routing import CLOUD, decide
+from .preprocess import deterministic_rca, render_context, summarize_logs
+from .providers import InvestigationRequest, Investigator, RuleSignalProvider, SignalProvider, merge_signals
+from .routing import CLOUD, decide, local_only_reason
 from .runbooks import Runbook, RunbookStore
 
 log = logging.getLogger("aiops.pipeline")
@@ -53,8 +54,12 @@ def incident_id(alert: Alert) -> str:
     return f"{utcnow():%Y%m%d-%H%M%S}-{hashlib.sha1(key.encode()).hexdigest()[:6]}"
 
 
-def merge_results(det: RCAResult, llm: dict | None, candidates: list[Runbook]) -> RCAResult:
-    """Combine the model's answer with the rule-based one. Rules win on hard facts."""
+def strong_rule(det: RCAResult) -> bool:
+    return det.category != Category.UNKNOWN and det.confidence >= STRONG_RULE
+
+
+def merge_results(det: RCAResult, llm: dict | None, candidates: list[Runbook], engine: str = "llm") -> RCAResult:
+    """Combine an engine's answer with the rule-based one. Rules win on hard facts."""
     if llm is None:
         return det
     try:
@@ -71,20 +76,21 @@ def merge_results(det: RCAResult, llm: dict | None, candidates: list[Runbook]) -
     evidence = [str(e)[:300] for e in (llm.get("evidence") or []) if e][:4]
     root_cause = str(llm.get("root_cause") or "").strip()[:800]
 
-    if det.category != Category.UNKNOWN and det.confidence >= STRONG_RULE and category != det.category:
+    if strong_rule(det) and category != det.category:
+        label = "LLM" if engine == "llm" else engine
         return det.model_copy(update={
             "confidence": min(det.confidence, 0.5),
-            "notes": det.notes + [f"LLM said '{category.value}', rule-based analysis found '{det.category.value}'; "
+            "notes": det.notes + [f"{label} said '{category.value}', rule-based analysis found '{det.category.value}'; "
                                   "confidence lowered, no automatic PR."],
         })
     if category == det.category and category != Category.UNKNOWN:
         return RCAResult(category=category, root_cause=root_cause or det.root_cause,
                          confidence=round(min(0.95, max(confidence, det.confidence)), 2),
-                         evidence=evidence or det.evidence, runbook_id=runbook_id, source="llm+deterministic")
+                         evidence=evidence or det.evidence, runbook_id=runbook_id, source=f"{engine}+deterministic")
     # No strong rule: trust the model, but cap confidence without hard evidence.
     return RCAResult(category=category, root_cause=root_cause or det.root_cause,
                      confidence=round(min(confidence, 0.7), 2), evidence=evidence or det.evidence,
-                     runbook_id=runbook_id, source="llm")
+                     runbook_id=runbook_id, source=engine)
 
 
 def _category(value) -> Category | None:
@@ -118,10 +124,14 @@ class Pipeline:
     def __init__(self, settings: Settings, collectors: list[Collector], runbooks: RunbookStore,
                  llm: LLMClient | None = None, actor: GitOpsActor | None = None,
                  notifier: Notifier | None = None, audit: AuditLog | None = None,
-                 cloud_llm: LLMClient | None = None, llms: list | None = None):
+                 cloud_llm: LLMClient | None = None, llms: list | None = None, *,
+                 signal_providers: list[SignalProvider] | None = None, escalation: Investigator | None = None):
         self.s = settings
         self.collectors = collectors
         self.runbooks = runbooks
+        self.signal_providers = signal_providers or [RuleSignalProvider(settings.context.window_minutes)]
+        # Deep investigation engine (e.g. HolmesGPT), used only when everything before it stays uncertain.
+        self.escalation = escalation
         # Local models in the order they are tried; the next one is used only if the previous one fails.
         self.llms = list(llms) if llms is not None else ([llm] if llm is not None else [])
         self.llm = self.llms[0] if self.llms else None
@@ -170,7 +180,7 @@ class Pipeline:
         incident.timings_ms["collect"] = int((time.perf_counter() - t0) * 1000)
         tp = time.perf_counter()
         incident.context.log_templates = summarize_logs(incident.context.log_lines)
-        incident.signals = detect_signals(incident.context, reference, self.s.context.window_minutes)
+        incident.signals = await self._signals(alert, target, incident.context, reference)
         incident.timings_ms["preprocess"] = int((time.perf_counter() - tp) * 1000)
 
         det = deterministic_rca(incident.signals)
@@ -179,9 +189,10 @@ class Pipeline:
                                       self.s.context.budget_chars)
         llm_answer, answered = None, None
         messages = build_messages(context_text, candidates, self.s.llm.language) if self.llms else []
+        schema = answer_schema(candidates)
         t_llm = time.perf_counter()
         for client in self.llms:
-            call, answer = await self._call(client, messages)
+            call, answer = await self._call(client, messages, schema=schema)
             incident.model_calls.append(call)
             if call.ok:
                 llm_answer, answered = answer, client
@@ -199,6 +210,11 @@ class Pipeline:
         if answered is not None and "llm" in result.source:
             result.answered_by = {"name": answered.name, "model": answered.model, "kind": "local"}
         result = await self._verify_and_route(incident, det, llm_answer, result, candidates, context_text)
+        if self.escalation is not None:
+            req = InvestigationRequest(alert=alert, target=target, context=incident.context,
+                                       signals=incident.signals, candidates=candidates,
+                                       context_text=context_text, reference=reference)
+            result = await self._escalate(incident, det, llm_answer, result, candidates, req)
         runbook = self.runbooks.get(result.runbook_id)
         if runbook is None or runbook.category != result.category:
             runbook = self.runbooks.for_category(result.category)
@@ -232,7 +248,7 @@ class Pipeline:
         anon = Anonymizer.for_incident(incident.target, incident.alert)
         masked = anon.mask(context_text)
         messages = build_messages(masked, candidates, self.s.llm.language)
-        call, answer = await self._call(self.cloud_llm, messages, kind="cloud")
+        call, answer = await self._call(self.cloud_llm, messages, kind="cloud", schema=answer_schema(candidates))
         incident.model_calls.append(call)
         incident.timings_ms["cloud"] = call.ms
         if not call.ok:
@@ -283,13 +299,83 @@ class Pipeline:
         result.second_opinion = opinion
         return result
 
-    async def _call(self, client, messages: list[dict[str, str]], kind: str | None = None
-                    ) -> tuple[ModelCall, dict | None]:
+    async def _signals(self, alert: Alert, target: Target, ctx: IncidentContext, reference) -> list[Signal]:
+        async def one(p: SignalProvider) -> list[Signal]:
+            try:
+                return await asyncio.wait_for(p.signals(alert, target, ctx, reference), timeout=30)
+            except Exception as exc:  # noqa: BLE001 - one broken provider must not stop the analysis
+                ctx.errors.append(f"signals/{p.name}: {exc}")
+                return []
+
+        return merge_signals(list(await asyncio.gather(*(one(p) for p in self.signal_providers))))
+
+    async def _escalate(self, incident: Incident, det: RCAResult, llm_answer: dict | None, result: RCAResult,
+                        candidates: list[Runbook], req: InvestigationRequest) -> RCAResult:
+        """Ask the deep investigation engine when the case is still uncertain; keep its answer only if the
+        evidence supports it better. It never overrides a strong rule and never sees local-only data
+        when it runs outside the organisation."""
+        engine = self.escalation
+        threshold = self.s.investigation.escalate_below
+        current = min(result.confidence, result.evidence_score if result.evidence_score is not None else 1.0)
+        if strong_rule(det) or current >= threshold:
+            return result
+        if engine.kind == "cloud":
+            reason = local_only_reason(self.s.cloud, incident.alert, incident.target)
+            if reason:
+                result.notes.append(f"Deep investigation with {engine.name} skipped: {reason}.")
+                self._audit("escalation_skipped", incident, engine=engine.name, reason=reason)
+                return result
+
+        t = time.perf_counter()
+        try:
+            answer, usage = await engine.investigate(req)
+        except Exception as exc:  # noqa: BLE001 - keep what we have
+            ms = int((time.perf_counter() - t) * 1000)
+            error = (str(exc) or type(exc).__name__)[:300]
+            incident.model_calls.append(ModelCall(name=engine.name, model=engine.model, kind=engine.kind,
+                                                  ok=False, ms=ms, error=error))
+            result.notes.append(f"Deep investigation with {engine.name} failed, keeping the previous result: {error}")
+            self._audit("escalation_failed", incident, engine=engine.name, error=error)
+            return result
+        ms = int((time.perf_counter() - t) * 1000)
+        usage = usage or {}
+        incident.model_calls.append(ModelCall(name=engine.name, model=engine.model, kind=engine.kind, ok=True, ms=ms,
+                                              prompt_tokens=usage.get("prompt_tokens"),
+                                              completion_tokens=usage.get("completion_tokens")))
+        incident.timings_ms["escalation"] = ms
+        self._audit("escalation_called", incident, engine=engine.name, model=engine.model, ms=ms, usage=usage)
+
+        llm_category = _category(llm_answer.get("category")) if llm_answer else None
+        deep = merge_results(det, answer, candidates, engine=engine.name)
+        ev = assess(deep.category, incident.signals, det, llm_category)
+        deep_score, current_score = min(deep.confidence, ev.score), current
+        opinion = {"name": engine.name, "model": engine.model, "kind": engine.kind, "ms": ms,
+                   "category": deep.category.value, "confidence": deep.confidence, "evidence_score": ev.score,
+                   "root_cause": deep.root_cause, "used": deep_score > current_score}
+        if deep_score > current_score:
+            previous = f"{result.category.value} ({min(result.confidence, current):.0%})"
+            result = deep.model_copy(update={
+                "confidence": round(deep_score, 2),
+                "notes": result.notes + [f"Still uncertain after the models; deep investigation with {engine.name} "
+                                         f"is better supported by the evidence (previous result {previous})."],
+                "evidence_score": ev.score, "confidence_reasons": ev.reasons,
+                "route": result.route, "route_reason": result.route_reason,
+                "second_opinion": result.second_opinion,
+                "answered_by": {"name": engine.name, "model": engine.model, "kind": engine.kind},
+            })
+        else:
+            result.notes.append(f"Deep investigation with {engine.name} was not better supported by the evidence "
+                                f"({deep.category.value}, {deep_score:.0%}); previous result kept.")
+        result.deep_investigation = opinion
+        return result
+
+    async def _call(self, client, messages: list[dict[str, str]], kind: str | None = None,
+                    schema: dict | None = None) -> tuple[ModelCall, dict | None]:
         t = time.perf_counter()
         name = getattr(client, "name", client.model)
         kind = kind or getattr(client, "kind", "local")
         try:
-            answer, usage = await client.complete_json(messages)
+            answer, usage = await client.complete_json(messages, schema=schema)
         except Exception as exc:  # noqa: BLE001 - the caller decides what to fall back to
             ms = int((time.perf_counter() - t) * 1000)
             return ModelCall(name=name, model=client.model, kind=kind, ok=False, ms=ms,

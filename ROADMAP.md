@@ -1,0 +1,102 @@
+# Engine roadmap: k8sgpt and HolmesGPT behind our decision layer
+
+> Updated 2026-11-30. Decision record: [docs/adr/0001-hybrid-engines.md](docs/adr/0001-hybrid-engines.md).
+> This plan runs next to the weekly product roadmap in the README.
+> Rule: a feature is merged only if the eval shows a measurable gain and no new harm.
+> Autonomy stays at level 1: open PRs, never merge, never execute.
+
+## Architecture
+
+```
+Alertmanager ─▶ Collectors (K8s, Prometheus, Loki, Git)                  read-only
+                    │
+                    ▼
+            Signal providers ── rules (ours)  +  k8sgpt analyzers (E2)
+                    │
+                    ▼
+            Rule-based RCA (a strong signal is a fact)
+                    │
+                    ▼
+            Local models ── single call, JSON schema, tried in order
+                    │
+                    ▼
+            Evidence score + routing ── cloud second opinion, anonymised, optional
+                    │
+       still uncertain and no strong rule?
+                    │ yes
+                    ▼
+            Deep investigation ── HolmesGPT (E3); a cloud engine never sees local-only data
+                    │
+                    ▼
+            Merge + policy gate (strong rules always win)
+                    │
+                    ▼
+            Approved runbook ─▶ code-generated patch ─▶ GitOps PR ─▶ human approval
+                    │
+                    └─▶ hash-chained audit · notification · UI · ITSM
+```
+
+**Ours (the differentiation):** policy gate and graded autonomy, runbook selection and code-generated
+patches, GitOps PRs, audit, evidence score, data residency routing, eval on customer incidents
+(contribution and harm), operator feedback, air-gapped install, noise reduction, BDDK/KVKK/PCI evidence.
+
+**Reused:** k8sgpt analyzers (signals), HolmesGPT toolsets and agent loop (deep investigation).
+We do not write new collectors or our own agent for what these already cover.
+
+## Phases
+
+| Phase | Scope | Learning | Output |
+|---|---|---|---|
+| **E1** | **Engine core** (this release) | LLM basics, structured output, eval | `SignalProvider` and `Investigator` interfaces, escalation rule with data residency check, JSON schema output, contribution/harm eval, ADR |
+| E2 | k8sgpt signal provider | k8sgpt analyzers, MCP | `k8sgpt analyze -o json` → `Signal`; fixtures with recorded k8sgpt output; rules vs rules+k8sgpt eval |
+| E3 | HolmesGPT escalation | Agent loops, tool use, LiteLLM | HolmesGPT HTTP adapter, read-only RBAC, answer mapped to our schema, three-engine comparison table |
+| E4 | Security and observability | OWASP LLM Top 10, OTel GenAI | Prompt injection fixtures, log text marked as data, Langfuse/OTel traces per engine |
+| E5 | Packaging | vLLM, llama.cpp, quantization, GPU on K8s | One Helm chart (copilot + k8sgpt + HolmesGPT + llama.cpp/vLLM), offline images, model × hardware benchmark |
+| E6 | Noise and pilot | Anomaly detection, alert correlation | Alert grouping before analysis, POC kit (together with README weeks 3b and 4) |
+
+### E1: Engine core
+
+- [x] `SignalProvider` interface; our rules are `RuleSignalProvider`; signals carry `source`
+- [x] `Investigator` interface and `pipeline._escalate`: runs only below `investigation.escalate_below` and
+      without a strong rule; used only if better supported by the evidence; capped at the evidence score
+- [x] Data residency: `routing.local_only_reason` blocks a `cloud` engine for local-only namespaces and
+      classifications even when `cloud.enabled` is false
+- [x] JSON schema output for local and OpenAI-compatible cloud models (`structured_output`), category and
+      runbook as enums; `json_object` fallback
+- [x] Eval: contribution, harm and a confusion matrix against the rules-only baseline
+- [x] ADR 0001
+- [ ] Verify json_schema with Ollama, llama.cpp and vLLM on a real model (`make eval`)
+- [ ] Grow fixtures from 12 to 30, weighted towards cases the rules cannot solve
+- [ ] Eval table for three models: `qwen2.5:7b-instruct`, `qwen2.5:3b-instruct`, one llama or gemma
+
+### E2: k8sgpt signal provider
+
+- `providers/k8sgpt.py`: `k8sgpt analyze --namespace <ns> --filter Pod,Deployment,... -o json`, no `--explain`
+- `results[].error[].Text` → `Signal(source="k8sgpt")`; known texts map to our signal kinds, the rest become
+  `k8sgpt_finding` context for the model
+- Recorded k8sgpt output in fixtures; eval rules vs rules+k8sgpt
+- Later: the same over `k8sgpt serve --mcp`
+
+### E3: HolmesGPT escalation
+
+- `providers/holmes.py`: send the alert and our compact context to the HolmesGPT server, map the reply to
+  our schema
+- HolmesGPT in its own service account with `get/list/watch` only
+- `kind` follows HolmesGPT's model: `local` with a local model, `cloud` otherwise
+- Comparison on the same cases: rules, rules+local, rules+local+HolmesGPT; accuracy, latency, tokens
+
+## Learning path (tied to phases)
+
+1. **LLM basics** (E1): tokens, context, sampling, structured output. Karpathy, "Intro to Large Language Models".
+2. **Eval** (every phase): golden datasets, confusion matrix, variance, LLM-as-judge. promptfoo, Inspect, DeepEval.
+3. **k8sgpt internals** (E2): analyzers, filters, anonymisation, MCP server.
+4. **Agents and tool use** (E3): ReAct loop, toolset design, step and budget limits; learn by reading HolmesGPT.
+5. **LLM security** (E4): OWASP LLM Top 10, prompt injection (logs are attacker-writable data), EU AI Act,
+   KVKK, BDDK.
+6. **LLMOps observability** (E4): OpenTelemetry GenAI semantic conventions, Langfuse or Arize Phoenix.
+7. **Model serving** (E5): Ollama → llama.cpp → vLLM, GGUF/AWQ, KV cache, KServe, NVIDIA GPU Operator, OpenShift AI.
+8. **Classic ML** (E6): STL, z-score/MAD, Isolation Forest, alert grouping, topology-based correlation.
+9. **RAG** (README week 3b): embeddings, chunking, hybrid search, reranking; pgvector.
+10. **Fine-tuning** (only if the eval says so): LoRA/QLoRA with Unsloth.
+11. **Positioning** (E6): "the layer that makes HolmesGPT and k8sgpt safe to use in regulated, audited,
+    air-gapped environments". Metrics: MTTR, noise reduction, correct runbook rate.

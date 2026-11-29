@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from typing import Literal
 
 import yaml
 from pydantic import BaseModel, Field, field_validator
@@ -21,6 +22,9 @@ class LLMConfig(BaseModel):
     temperature: float = 0.1
     max_tokens: int = 800
     language: str = "en"
+    # "json_schema": constrained decoding to the answer schema (Ollama >= 0.5, llama.cpp server, vLLM).
+    # "json_object": plain JSON mode for servers without schema support.
+    structured_output: Literal["json_schema", "json_object"] = "json_schema"
 
 
 class CloudConfig(BaseModel):
@@ -37,6 +41,7 @@ class CloudConfig(BaseModel):
     model: str = "gpt-4.1-mini"
     api_key_env: str = "AIOPS_CLOUD_API_KEY"
     timeout_s: float = 60.0
+    structured_output: Literal["json_schema", "json_object"] = "json_schema"  # provider openai only
     # Ask the cloud only when min(final confidence, evidence score) is below this.
     min_local_confidence: float = 0.6
     # Incidents from these namespaces never leave the organisation.
@@ -94,6 +99,38 @@ class ContextConfig(BaseModel):
     budget_chars: int = 6000
 
 
+# Third-party engines that exist today (docs/adr/0001-hybrid-engines.md). The roadmap adds to these.
+SIGNAL_PROVIDERS = {"rules"}  # next: "k8sgpt"
+INVESTIGATORS: set[str] = set()  # next: "holmesgpt"
+
+
+class SignalsConfig(BaseModel):
+    providers: list[str] = Field(default_factory=lambda: ["rules"])
+
+    @field_validator("providers")
+    @classmethod
+    def _known(cls, v: list[str]) -> list[str]:
+        unknown = set(v) - SIGNAL_PROVIDERS
+        if unknown:
+            raise ValueError(f"unknown signal providers {sorted(unknown)}; available: {sorted(SIGNAL_PROVIDERS)}")
+        return v
+
+
+class InvestigationConfig(BaseModel):
+    """Deep investigation (escalation) after the local models and the optional cloud second opinion."""
+
+    escalation: str | None = None  # e.g. "holmesgpt"
+    # Escalate only when min(confidence, evidence score) is below this and no strong rule decided the case.
+    escalate_below: float = 0.6
+
+    @field_validator("escalation")
+    @classmethod
+    def _known(cls, v: str | None) -> str | None:
+        if v is not None and v not in INVESTIGATORS:
+            raise ValueError(f"unknown investigator {v!r}; available: {sorted(INVESTIGATORS) or 'none yet'}")
+        return v
+
+
 class NotifyConfig(BaseModel):
     webhook_url: str | None = None
 
@@ -110,6 +147,8 @@ class Settings(BaseModel):
     policy: PolicyConfig = Field(default_factory=PolicyConfig)
     context: ContextConfig = Field(default_factory=ContextConfig)
     notify: NotifyConfig = Field(default_factory=NotifyConfig)
+    signals: SignalsConfig = Field(default_factory=SignalsConfig)
+    investigation: InvestigationConfig = Field(default_factory=InvestigationConfig)
     runbooks_dir: str = "runbooks"
     output_dir: str = "out"
     audit_path: str = "out/audit.jsonl"

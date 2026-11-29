@@ -44,6 +44,28 @@ def build_messages(context: str, runbooks: list[Runbook], language: str = "en") 
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
 
+def answer_schema(runbooks: list[Runbook]) -> dict[str, Any]:
+    """JSON schema for the common answer. Enums keep a small model inside the allowed values.
+
+    Only keywords that OpenAI strict mode, Ollama and llama.cpp all accept are used; ranges
+    (confidence 0-1, at most 4 evidence items) are enforced in pipeline.merge_results.
+    """
+    ids = [rb.id for rb in runbooks]
+    runbook = {"anyOf": [{"type": "string", "enum": ids}, {"type": "null"}]} if ids else {"type": "null"}
+    return {
+        "type": "object",
+        "properties": {
+            "category": {"type": "string", "enum": [c.value for c in Category]},
+            "root_cause": {"type": "string"},
+            "confidence": {"type": "number"},
+            "evidence": {"type": "array", "items": {"type": "string"}},
+            "runbook_id": runbook,
+        },
+        "required": ["category", "root_cause", "confidence", "evidence", "runbook_id"],
+        "additionalProperties": False,
+    }
+
+
 _THINK = re.compile(r"<think>.*?</think>", re.S)
 
 
@@ -83,8 +105,9 @@ class LLMClient:
 
     def __init__(self, base_url: str, model: str, api_key: str = "local", timeout_s: float = 180,
                  temperature: float = 0.1, max_tokens: int = 800, client: httpx.AsyncClient | None = None,
-                 name: str | None = None, kind: str = "local"):
+                 name: str | None = None, kind: str = "local", structured_output: str = "json_schema"):
         self.base_url = base_url.rstrip("/")
+        self.structured_output = structured_output
         self.model = model
         self.name = name or model
         self.kind = kind
@@ -94,13 +117,19 @@ class LLMClient:
             timeout=timeout_s, headers={"Authorization": f"Bearer {api_key}"}
         )
 
-    async def complete_json(self, messages: list[dict[str, str]]) -> tuple[dict[str, Any], dict[str, Any]]:
+    async def complete_json(self, messages: list[dict[str, str]], schema: dict[str, Any] | None = None
+                            ) -> tuple[dict[str, Any], dict[str, Any]]:
+        if schema is not None and self.structured_output == "json_schema":
+            response_format: dict[str, Any] = {
+                "type": "json_schema", "json_schema": {"name": "rca_answer", "strict": True, "schema": schema}}
+        else:
+            response_format = {"type": "json_object"}
         payload = {
             "model": self.model,
             "messages": messages,
             "temperature": self.temperature,
             "max_tokens": self.max_tokens,
-            "response_format": {"type": "json_object"},
+            "response_format": response_format,
         }
         resp = await self.client.post(f"{self.base_url}/chat/completions", json=payload)
         resp.raise_for_status()
@@ -132,7 +161,9 @@ class ClaudeClient:
         self.effort = effort
         self.fallbacks = fallbacks
 
-    async def complete_json(self, messages: list[dict[str, str]]) -> tuple[dict[str, Any], dict[str, Any]]:
+    async def complete_json(self, messages: list[dict[str, str]], schema: dict[str, Any] | None = None
+                            ) -> tuple[dict[str, Any], dict[str, Any]]:
+        # The schema is described in the system prompt; the reply is parsed and validated downstream.
         system = "\n\n".join(m["content"] for m in messages if m["role"] == "system")
         chat = [{"role": m["role"], "content": m["content"]} for m in messages if m["role"] != "system"]
         kwargs: dict[str, Any] = {"model": self.model, "max_tokens": self.max_tokens, "system": system,

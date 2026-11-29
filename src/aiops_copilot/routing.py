@@ -27,15 +27,23 @@ class RouteDecision:
     reason: str
 
 
+def local_only_reason(cfg: CloudConfig, alert: Alert, target: Target) -> str | None:
+    """Why this incident's data must stay inside the organisation, or None. Independent of cloud.enabled."""
+    if target.namespace and target.namespace in cfg.local_only_namespaces:
+        return f"namespace {target.namespace} is local-only"
+    label = alert.labels.get(cfg.classification_label, "").lower()
+    if label and label in {v.lower() for v in cfg.local_only_classifications}:
+        return f"{cfg.classification_label}={label}: this data class stays local"
+    return None
+
+
 def decide(cfg: CloudConfig, result: RCAResult, evidence: EvidenceAssessment, alert: Alert,
            target: Target) -> RouteDecision:
     if not cfg.enabled:
         return RouteDecision(LOCAL, "cloud fallback disabled")
-    if target.namespace and target.namespace in cfg.local_only_namespaces:
-        return RouteDecision(LOCAL_ONLY, f"namespace {target.namespace} is local-only")
-    label = alert.labels.get(cfg.classification_label, "").lower()
-    if label and label in {v.lower() for v in cfg.local_only_classifications}:
-        return RouteDecision(LOCAL_ONLY, f"{cfg.classification_label}={label}: this data class stays local")
+    reason = local_only_reason(cfg, alert, target)
+    if reason:
+        return RouteDecision(LOCAL_ONLY, reason)
     if not os.environ.get(cfg.api_key_env):
         return RouteDecision(LOCAL, f"{cfg.api_key_env} is not set")
     score = min(result.confidence, evidence.score)

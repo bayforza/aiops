@@ -52,7 +52,9 @@ def test_llm_fills_rule_gap(settings, runbooks):
     assert inc.analysis.runbook_id == "config-error"  # filled from category
     assert inc.analysis.remediation.kind == "manual"
     body = json.loads(route.calls[0].request.content)
-    assert body["response_format"] == {"type": "json_object"}
+    rf = body["response_format"]
+    assert rf["type"] == "json_schema"
+    assert "config_error" in rf["json_schema"]["schema"]["properties"]["category"]["enum"]
     assert "yaml: line 12" in body["messages"][1]["content"]
 
 

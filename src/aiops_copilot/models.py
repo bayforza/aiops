@@ -93,6 +93,7 @@ class Signal(BaseModel):
     kind: str
     detail: str
     weight: float = 0.5  # 1.0 = unambiguous evidence
+    source: str = "rules"  # which SignalProvider found it
     data: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -119,6 +120,8 @@ class RCAResult(BaseModel):
     route: str = "local"  # local | local_only | cloud
     route_reason: str = ""
     second_opinion: dict[str, Any] | None = None
+    # Escalation to a deep investigation engine such as HolmesGPT (pipeline._escalate).
+    deep_investigation: dict[str, Any] | None = None
     # Who produced the final answer: {"name", "model", "kind": rules | local | cloud}.
     answered_by: dict[str, str] = Field(default_factory=lambda: {"name": "rules", "model": "", "kind": "rules"})
 

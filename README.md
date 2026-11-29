@@ -151,7 +151,8 @@ The model writes `root_cause` in the language set by `llm.language` (default `en
 |---|---|
 | `src/aiops_copilot/collectors/` | Kubernetes, Prometheus, Loki, Git (read-only) |
 | `src/aiops_copilot/preprocess/` | Drain3 log summary, rule-based signals, context budget |
-| `src/aiops_copilot/llm.py` | OpenAI-compatible local model client and prompt |
+| `src/aiops_copilot/providers/` | Pluggable engines: signal providers (rules, next k8sgpt) and deep investigators (next HolmesGPT) |
+| `src/aiops_copilot/llm.py` | Model clients, prompt and answer JSON schema |
 | `src/aiops_copilot/pipeline.py` | Flow, model + rule merge, policy gate |
 | `src/aiops_copilot/confidence.py` | Evidence-based confidence score |
 | `src/aiops_copilot/routing.py` | Local / cloud routing decision |
@@ -174,6 +175,7 @@ The model writes `root_cause` in the language set by `llm.language` (default `en
 | 3 | Feedback and knowledge base: incident UI, correct/partial/wrong rating, accuracy and latency per model, several local models, Claude as cloud option | This release |
 | 3b | PostgreSQL + pgvector, RAG over past incidents and ratings, interactive Slack/Teams buttons | Next |
 | 4 | Remediation: real GitHub PRs, ArgoCD tracking and post-deploy verification, Terraform plan + approval, Ansible/AWX, Jira/ServiceNow tickets | Planned |
+| E1-E6 | Engines: k8sgpt as a signal provider, HolmesGPT as deep investigation, behind our decision layer. See [ROADMAP.md](ROADMAP.md) | E1 done |
 | ★ | Tempo traces, Elasticsearch/Graylog, Helm chart + RBAC + Dockerfile + CI, 20+ scenarios, demo video | Planned |
 
 ## Contributing and license
