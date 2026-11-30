@@ -36,7 +36,7 @@ loki:
 
 kubernetes:
   enabled: true
-  kubeconfig: .secrets/dc01-ops-ro.kubeconfig   # written by ops.ps1 kubeconfig (ServiceAccount aiops-copilot-ro)
+  kubeconfig: .secrets/dc01-ops-rke2-vmw-ro.kubeconfig # written by ops.ps1 kubeconfig (ServiceAccount aiops-copilot-ro)
   context: dc01-ops-rke2-vmw-ro
 
 llm:
