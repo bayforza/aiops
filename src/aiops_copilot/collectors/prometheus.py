@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 import httpx
 
 from ..models import Alert, IncidentContext, MetricSummary, Target
@@ -29,12 +31,32 @@ QUERIES: dict[str, tuple[str, str]] = {
 }
 
 
+_SELECTOR = re.compile(r"\b([a-zA-Z_:][a-zA-Z0-9_:]*)\{(\})?")
+
+
+def with_labels(query: str, labels: dict[str, str]) -> str:
+    """Add label matchers to every vector selector of a query (all our templates use `metric{...}`).
+
+    Used when one Prometheus/Thanos holds several clusters: {cluster: "dc01"} keeps another cluster's
+    series out of the evidence.
+    """
+    if not labels:
+        return query
+    matchers = ",".join(f'{k}="{_escape(v)}"' for k, v in sorted(labels.items()))
+    return _SELECTOR.sub(lambda m: f"{m.group(1)}{{{matchers}" + ("}" if m.group(2) else ","), query)
+
+
+def _escape(value: str) -> str:
+    return value.replace("\\", "\\\\").replace('"', '\\"')
+
+
 class PrometheusCollector:
     name = "prometheus"
 
-    def __init__(self, url: str, client: httpx.AsyncClient | None = None):
+    def __init__(self, url: str, client: httpx.AsyncClient | None = None, labels: dict[str, str] | None = None):
         self.url = url.rstrip("/")
         self.client = client or httpx.AsyncClient(timeout=15)
+        self.labels = dict(labels or {})
 
     async def _range(self, query: str, window: Window) -> list[float]:
         resp = await self.client.get(
@@ -64,7 +86,7 @@ class PrometheusCollector:
             return
         pods = pod_selector(target)
         for name, (tmpl, unit) in QUERIES.items():
-            query = tmpl.format(ns=target.namespace, pods=pods)
+            query = with_labels(tmpl.format(ns=target.namespace, pods=pods), self.labels)
             try:
                 values = await self._range(query, window)
             except (httpx.HTTPError, ValueError) as exc:

@@ -66,16 +66,19 @@ def check_kubernetes(s: Settings, auth_api: Any = None, core_api: Any = None) ->
     live = s.environment.kind == "live"
     if not k.enabled:
         return [Check("kubernetes", True, "disabled", required=False)]
+    where = "in-cluster ServiceAccount" if k.in_cluster else f"context {k.context or '(current)'}"
     try:
         if auth_api is None or core_api is None:
-            from kubernetes import client, config
+            from kubernetes import client
 
-            config.load_kube_config(config_file=k.kubeconfig, context=k.context)
+            from .collectors.kubernetes import load_kube
+
+            load_kube(k.kubeconfig, k.context, k.in_cluster)
             auth_api, core_api = client.AuthorizationV1Api(), client.CoreV1Api()
         core_api.list_namespace(limit=1)
-        checks = [Check("kubernetes", True, f"context {k.context or '(current)'} reachable")]
+        checks = [Check("kubernetes", True, f"{where} reachable")]
     except Exception as exc:  # noqa: BLE001
-        return [Check("kubernetes", False, f"context {k.context or '(current)'}: {exc}")]
+        return [Check("kubernetes", False, f"{where}: {exc}")]
 
     from kubernetes import client as kc
 
@@ -100,8 +103,13 @@ async def run_checks(s: Settings) -> list[Check]:
     checks = [Check("environment", True, f"{env.name} ({env.kind})")]
     tasks = []
     if s.prometheus.enabled:
+        from urllib.parse import quote
+
+        from .collectors.prometheus import with_labels
+
+        q = with_labels("count(kube_pod_container_status_restarts_total{})", s.prometheus.labels)
         tasks.append(_http("prometheus", s.prometheus.url, s.prometheus.auth,
-                           "/api/v1/query?query=count(kube_pod_container_status_restarts_total)", _prom_detail))
+                           "/api/v1/query?query=" + quote(q), _prom_detail))
     if s.loki.enabled:
         tasks.append(_http("loki", s.loki.url, s.loki.auth, "/ready", lambda r: "ready"))
     if s.alert_source.mode == "poll":

@@ -28,6 +28,8 @@ prometheus:
   url: http://localhost:19090                # ops.ps1 connect -> rancher-monitoring-prometheus:9090
   # Through an ingress instead of a port-forward:
   # url: https://prometheus.ops.example.internal
+  # Thanos or a central Prometheus with several clusters: keep only this one (check: count by (cluster) (up))
+  # labels: {cluster: dc01-ops-rke2-vmw}
   # auth: {ca_file: C:/certs/internal-ca.pem, token_env: AIOPS_PROM_TOKEN}
 
 loki:

@@ -9,6 +9,7 @@ Read `docs/environments.md` before running anything against a cluster.
 |---|---|---|---|
 | macOS (MacBook) | **lab**: kind cluster `kind-aiops` | `environments/mac.yaml` | `make run`, `make scenario-*`, `make eval` |
 | Windows workstation | **live**: `dc01-ops-rke2-vmw` (RKE2 on vSphere) | `environments/ops.yaml` | `scripts\ops\ops.ps1 <cmd>` |
+| Pod in `dc01-ops-rke2-vmw` | **live**, in-cluster on the monitoring nodes | `deploy/incluster/config.yaml` (git-ignored) | `kubectl apply -k deploy/incluster` (only when the user asks) |
 
 Check with `uname` / `$env:OS` before choosing commands. On Windows use PowerShell, not `make`.
 

@@ -1,0 +1,16 @@
+.git
+.venv
+**/__pycache__
+.pytest_cache
+.ruff_cache
+out
+.secrets
+*.kubeconfig
+environments/*.yaml
+config.yaml
+.env
+deploy
+docs
+gitops
+tests
+eval

@@ -51,7 +51,7 @@ We do not write new collectors or our own agent for what these already cover.
 | E2 | k8sgpt signal provider | k8sgpt analyzers, MCP | `k8sgpt analyze -o json` → `Signal`; fixtures with recorded k8sgpt output; rules vs rules+k8sgpt eval |
 | E3 | HolmesGPT escalation | Agent loops, tool use, LiteLLM | HolmesGPT HTTP adapter, read-only RBAC, answer mapped to our schema, three-engine comparison table |
 | E4 | Security and observability | OWASP LLM Top 10, OTel GenAI | Prompt injection fixtures, log text marked as data, Langfuse/OTel traces per engine |
-| E5 | Packaging | vLLM, llama.cpp, quantization, GPU on K8s | One Helm chart (copilot + k8sgpt + HolmesGPT + llama.cpp/vLLM), offline images, model × hardware benchmark |
+| E5 | Packaging (started: Dockerfile + `deploy/incluster`, ADR 0003) | vLLM, llama.cpp, quantization, GPU on K8s | One Helm chart (copilot + k8sgpt + HolmesGPT + llama.cpp/vLLM), offline images, model × hardware benchmark |
 | E6 | Noise and pilot | Anomaly detection, alert correlation | Alert grouping before analysis, POC kit (together with README weeks 3b and 4) |
 
 ### E1: Engine core
