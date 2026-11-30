@@ -405,4 +405,4 @@ class Pipeline:
     def _save(self, incident: Incident) -> None:
         out = Path(self.s.output_dir) / "incidents"
         out.mkdir(parents=True, exist_ok=True)
-        (out / f"{incident.id}.json").write_text(incident.model_dump_json(indent=2))
+        (out / f"{incident.id}.json").write_text(incident.model_dump_json(indent=2), encoding="utf-8")

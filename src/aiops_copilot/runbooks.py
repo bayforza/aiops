@@ -45,7 +45,7 @@ class RunbookStore:
     def from_dir(cls, path: str | Path) -> RunbookStore:
         books = []
         for f in sorted(Path(path).glob("*.y*ml")):
-            data = yaml.safe_load(f.read_text())
+            data = yaml.safe_load(f.read_text(encoding="utf-8"))
             for item in data if isinstance(data, list) else [data]:
                 books.append(Runbook.model_validate(item))
         return cls(books)

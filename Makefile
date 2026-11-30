@@ -1,8 +1,11 @@
 SHELL := /bin/bash
 PY ?= $(if $(wildcard .venv/bin/python),.venv/bin/python,python3)
-CONFIG ?= config.yaml
+# Which environment: environments/$(ENV).yaml (docs/environments.md). The live cluster runs from Windows
+# with scripts/ops/ops.ps1, not from here. CONFIG=config.yaml still works for a single-file setup.
+ENV ?= mac
+CONFIG ?= environments/$(ENV).yaml
 
-.PHONY: setup cluster monitoring up run eval eval-rules demo-ui test lint down scenario-%
+.PHONY: setup cluster monitoring up run doctor eval eval-rules demo-ui test lint down scenario-%
 
 setup:            ## install tools, pull the model, create venv (macOS)
 	./scripts/setup-mac.sh
@@ -25,6 +28,9 @@ up: cluster monitoring
 run:              ## start the copilot webhook receiver on :8080
 	$(PY) -m aiops_copilot.cli -c $(CONFIG) serve --port 8080
 
+doctor:           ## check the environment: sources reachable, cluster access read-only
+	$(PY) -m aiops_copilot.cli -c $(CONFIG) doctor
+
 scenario-%:       ## make scenario-oom | scenario-bad-deploy | scenario-image-pull | scenario-config-error | scenario-reset
 	./scripts/scenario.sh $*
 
@@ -35,7 +41,7 @@ eval-rules:       ## same, rules only (no LLM): the baseline the model must beat
 	$(PY) -m eval.run_eval -c $(CONFIG) --no-llm
 
 demo-ui:          ## fill the UI database with the recorded incidents (then: make run, open :8080/ui/)
-	$(PY) -m eval.run_eval -c $(CONFIG) --store out/aiops.db
+	$(PY) -m eval.run_eval -c $(CONFIG) --store out/mac/aiops.db
 
 test:
 	$(PY) -m pytest -q

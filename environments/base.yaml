@@ -1,0 +1,33 @@
+# Shared by every environment. An environment file starts with `extends: base.yaml` and overrides
+# only what differs. Lists replace, maps merge (src/aiops_copilot/config.py: read_layered).
+
+policy:
+  autonomy_level: 1      # 0 = notify only, 1 = may propose PRs (never merges, never executes)
+  min_confidence: 0.6
+
+context:
+  window_minutes: 30
+  max_log_lines: 500
+  budget_chars: 6000
+
+signals:
+  providers: [rules]
+investigation:
+  escalation: null
+  escalate_below: 0.6
+
+llm:
+  enabled: true
+  base_url: http://localhost:11434/v1
+  model: qwen2.5:7b-instruct
+  timeout_s: 180
+  language: en
+  structured_output: json_schema
+
+gitops:
+  dry_run: true
+
+cloud:
+  enabled: false
+
+runbooks_dir: runbooks

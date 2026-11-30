@@ -132,3 +132,7 @@ details summary { cursor: pointer; color: var(--accent); }
 .empty { color: var(--muted); padding: 28px; text-align: center; }
 .toast { position: fixed; bottom: 18px; right: 18px; background: var(--text); color: var(--bg); padding: 8px 14px; border-radius: 8px; font-weight: 550; opacity: 0; transition: opacity .2s; }
 .toast.show { opacity: 1; }
+
+/* environment: a live cluster must never be mistaken for the lab */
+.b-live { background: #b42318; color: #fff; border-color: #b42318; font-weight: 600; }
+.b-lab { background: #e7f1ff; color: #1d4ed8; border-color: #bfdbfe; }

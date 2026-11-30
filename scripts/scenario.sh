@@ -5,6 +5,15 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 APPS=gitops/apps
+
+# Faults are produced on purpose, so this only ever talks to a kind cluster - never to the
+# workstation's current kubectl context (which may be a live cluster).
+KCTX="${AIOPS_SCENARIO_CONTEXT:-kind-aiops}"
+case "$KCTX" in
+  kind-*) ;;
+  *) echo "refusing: scenarios run only on kind clusters (context '$KCTX')" >&2; exit 2 ;;
+esac
+kubectl() { command kubectl --context "$KCTX" "$@"; }
 sedi() { if sed --version >/dev/null 2>&1; then sed -i "$@"; else sed -i '' "$@"; fi; }
 
 kubectl apply -f "$APPS/namespace.yaml" >/dev/null

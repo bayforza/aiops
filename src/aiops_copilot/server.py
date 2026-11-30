@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import time
+from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any, Literal
 
@@ -58,8 +60,20 @@ def summary(inc: Incident, vote: dict[str, Any] | None) -> dict[str, Any]:
 
 
 def create_app(pipeline: Pipeline, dedupe_seconds: int = 900, max_concurrent: int = 1,
-               store: Store | None = None) -> FastAPI:
-    app = FastAPI(title="AIOps Copilot", version=__version__)
+               store: Store | None = None, poller: Any = None) -> FastAPI:
+    """poller: an AlertmanagerPoller for pull mode (alert_source.mode: poll); None = webhook only."""
+    poll_state: dict[str, Any] = {"last_ok": None, "last_error": None, "polls": 0}
+
+    @contextlib.asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        task = asyncio.create_task(poll_loop()) if poller is not None else None
+        yield
+        if task:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+
+    app = FastAPI(title="AIOps Copilot", version=__version__, lifespan=lifespan)
     store = store or Store(":memory:")
     recent: dict[str, float] = {}
     # One analysis at a time by default: a CPU-hosted model serves requests sequentially anyway.
@@ -90,11 +104,11 @@ def create_app(pipeline: Pipeline, dedupe_seconds: int = 900, max_concurrent: in
     async def healthz() -> dict[str, str]:
         return {"status": "ok"}
 
-    @app.post("/webhook/alertmanager", status_code=202)
-    async def webhook(payload: AlertmanagerPayload) -> dict[str, Any]:
+    def ingest(alerts: list[Alert]) -> dict[str, Any]:
+        """Shared by the webhook and the poller: record, deduplicate, queue firing alerts, close resolved ones."""
         now = time.time()
         accepted, skipped = [], []
-        for alert in payload.alerts:
+        for alert in alerts:
             key = alert.fingerprint or str(sorted(alert.labels.items()))
             if alert.status != "firing":
                 # Alertmanager says the alert cleared: close the incident it opened.
@@ -119,6 +133,24 @@ def create_app(pipeline: Pipeline, dedupe_seconds: int = 900, max_concurrent: in
             accepted.append(alert.name)
         return {"accepted": accepted, "skipped": skipped}
 
+    async def poll_loop() -> None:
+        interval = pipeline.s.alert_source.interval_s
+        while True:
+            try:
+                new, gone = await poller.poll_once()
+                if new or gone:
+                    result = ingest([*new, *gone])
+                    log.info("poll: %d new, %d resolved, accepted %s", len(new), len(gone), result["accepted"])
+                poll_state.update(last_ok=utcnow().isoformat(), last_error=None, polls=poll_state["polls"] + 1)
+            except Exception as exc:  # noqa: BLE001 - keep polling; the UI shows the error
+                log.warning("alertmanager poll failed: %s", exc)
+                poll_state["last_error"] = str(exc)
+            await asyncio.sleep(interval)
+
+    @app.post("/webhook/alertmanager", status_code=202)
+    async def webhook(payload: AlertmanagerPayload) -> dict[str, Any]:
+        return ingest(payload.alerts)
+
     # UI API ---------------------------------------------------------------------------------
 
     @app.get("/api/info")
@@ -127,6 +159,9 @@ def create_app(pipeline: Pipeline, dedupe_seconds: int = 900, max_concurrent: in
         cloud = pipeline.cloud_llm
         return {
             "version": __version__,
+            "environment": s.environment.model_dump(),
+            "alert_source": {"mode": s.alert_source.mode, "namespaces": s.alert_source.namespaces,
+                             **({"poll": poll_state} if poller is not None else {})},
             "local_models": [{"name": c.name, "model": c.model, "provider": getattr(c, "provider", "openai")}
                              for c in pipeline.llms],
             "cloud": {"enabled": cloud is not None, "provider": s.cloud.provider,

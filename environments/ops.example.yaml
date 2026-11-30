@@ -1,0 +1,58 @@
+# Live: dc01-ops-rke2-vmw, reached from the Windows workstation. Read-only observation of real alerts.
+# Copy to environments/ops.yaml (git-ignored) and adjust. Then, in PowerShell:
+#   .\scripts\ops\ops.ps1 kubeconfig   # read-only credentials for the copilot
+#   .\scripts\ops\ops.ps1 connect      # port-forwards to the cluster's monitoring
+#   .\scripts\ops\ops.ps1 doctor       # must say "ready"
+#   .\scripts\ops\ops.ps1 run          # UI on http://localhost:8080/ui/
+extends: base.yaml
+
+environment:
+  name: dc01-ops-rke2-vmw
+  kind: live             # guardrails: dry-run PRs, no cloud, pinned context (see docs/environments.md)
+  allow_pull_requests: false
+  allow_cloud: false
+
+server:
+  host: 127.0.0.1        # real incident data: the UI is not exposed to the office network
+
+# The cluster's Alertmanager cannot reach this PC, so the copilot pulls. Its config is not changed.
+alert_source:
+  mode: poll
+  alertmanager_url: http://localhost:19093   # ops.ps1 connect -> rancher-monitoring-alertmanager:9093
+  interval_s: 30
+  namespaces: []         # start with a few, e.g. [payments, gateway]; empty = every namespace
+  exclude_namespaces: [cattle-system, cattle-fleet-system, kube-system]
+  severities: [critical, warning]
+
+prometheus:
+  url: http://localhost:19090                # ops.ps1 connect -> rancher-monitoring-prometheus:9090
+  # Through an ingress instead of a port-forward:
+  # url: https://prometheus.ops.example.internal
+  # auth: {ca_file: C:/certs/internal-ca.pem, token_env: AIOPS_PROM_TOKEN}
+
+loki:
+  enabled: false         # no Loki on this cluster yet; logs live in Graylog/Elasticsearch (roadmap)
+  url: http://localhost:13100
+
+kubernetes:
+  enabled: true
+  kubeconfig: .secrets/dc01-ops-ro.kubeconfig   # written by ops.ps1 kubeconfig (ServiceAccount aiops-copilot-ro)
+  context: dc01-ops-rke2-vmw-ro
+
+llm:
+  # Start rules-only, then pick one:
+  #  - Ollama on this PC:            base_url: http://localhost:11434/v1, model: qwen2.5:3b-instruct
+  #  - the MacBook's Ollama on LAN:  base_url: http://<mac-ip>:11434/v1 (OLLAMA_HOST=0.0.0.0 on the Mac)
+  enabled: false
+
+gitops:
+  # A local clone of the cluster's GitOps repository; proposals are written to out/ops as patches.
+  repo_path: ../ops-gitops
+  manifests_dir: apps
+  github_repo: org/ops-gitops
+  base_branch: main
+  dry_run: true
+
+output_dir: out/ops
+audit_path: out/ops/audit.jsonl
+store_path: out/ops/aiops.db

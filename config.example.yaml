@@ -1,4 +1,26 @@
-# Copy to config.yaml. Every value can stay as is for the local kind test environment.
+# Single-file reference of every setting. For day-to-day use prefer environments/ (base.yaml +
+# mac.yaml / ops.yaml, see docs/environments.md). Copy to config.yaml to use as one file.
+
+environment:
+  name: local
+  kind: lab              # live = guardrails: dry-run PRs, no cloud, pinned context (docs/environments.md)
+  allow_pull_requests: false
+  allow_cloud: false
+
+server:
+  host: 0.0.0.0          # 127.0.0.1 on a live environment
+  port: 8080
+
+alert_source:
+  mode: webhook          # poll = read active alerts from the Alertmanager API (cluster cannot reach this host)
+  alertmanager_url: http://localhost:9093
+  interval_s: 30
+  namespaces: []         # only these (empty = all)
+  exclude_namespaces: []
+  severities: []
+  include_silenced: false
+  # auth: {ca_file: ..., token_env: ..., username: ..., password_env: ..., headers: {}}
+
 llm:
   enabled: true
   base_url: http://localhost:11434/v1   # Ollama; llama.cpp server: http://localhost:8081/v1
@@ -16,6 +38,7 @@ local_llms: []
 
 prometheus:
   url: http://localhost:9090
+  # auth: same shape as alert_source.auth (internal CA, bearer token or basic auth from env vars)
 loki:
   url: http://localhost:3100
 kubernetes:

@@ -32,7 +32,7 @@ class AuditLog:
         if not self.path.exists():
             return GENESIS
         last = GENESIS
-        with self.path.open() as fh:
+        with self.path.open(encoding="utf-8") as fh:
             for line in fh:
                 if line.strip():
                     last = json.loads(line)["hash"]
@@ -43,7 +43,7 @@ class AuditLog:
             prev = self._last_hash()
             body = {"ts": utcnow().isoformat(), "event": event, "incident_id": incident_id, "data": data}
             record = {**body, "prev": prev, "hash": _digest(prev, body)}
-            with self.path.open("a") as fh:
+            with self.path.open("a", encoding="utf-8") as fh:
                 fh.write(json.dumps(record, default=str) + "\n")
             return record
 
@@ -52,7 +52,7 @@ class AuditLog:
         if not self.path.exists():
             return []
         out = []
-        with self.path.open() as fh:
+        with self.path.open(encoding="utf-8") as fh:
             for line in fh:
                 if incident_id in line:
                     rec = json.loads(line)
@@ -64,7 +64,7 @@ class AuditLog:
         if not self.path.exists():
             return True, "audit log is empty"
         prev = GENESIS
-        with self.path.open() as fh:
+        with self.path.open(encoding="utf-8") as fh:
             for n, line in enumerate(fh, start=1):
                 if not line.strip():
                     continue
