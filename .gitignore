@@ -8,3 +8,11 @@ out/
 audit.jsonl
 config.yaml
 .env
+
+# Environments: only the lab and the examples are committed (docs/environments.md)
+environments/*.yaml
+!environments/base.yaml
+!environments/mac.yaml
+!environments/*.example.yaml
+.secrets/
+*.kubeconfig

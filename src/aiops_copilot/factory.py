@@ -9,6 +9,7 @@ from .actions import GitOpsActor
 from .audit import AuditLog
 from .collectors import GitChangesCollector, KubernetesCollector, LokiCollector, PrometheusCollector
 from .config import CloudConfig, LLMConfig, Settings
+from .httpclient import build_client
 from .llm import ClaudeClient, LLMClient
 from .notify import Notifier
 from .pipeline import Pipeline
@@ -26,9 +27,10 @@ def build_pipeline(s: Settings) -> Pipeline:
         except Exception as exc:  # noqa: BLE001
             log.warning("kubernetes collector disabled: %s", exc)
     if s.prometheus.enabled:
-        collectors.append(PrometheusCollector(s.prometheus.url))
+        collectors.append(PrometheusCollector(s.prometheus.url, client=build_client(s.prometheus.auth)))
     if s.loki.enabled:
-        collectors.append(LokiCollector(s.loki.url, max_lines=s.context.max_log_lines))
+        collectors.append(LokiCollector(s.loki.url, max_lines=s.context.max_log_lines,
+                                       client=build_client(s.loki.auth)))
     collectors.append(GitChangesCollector(s.gitops.repo_path, s.gitops.manifests_dir))
 
     llms = [_local_client(c) for c in [s.llm, *s.local_llms] if c.enabled]

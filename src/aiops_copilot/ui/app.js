@@ -49,7 +49,14 @@ async function loadInfo() {
   const locals = i.local_models.map((m) => badge(`Local: ${m.name}`, "b-local")).join(" ");
   const cloud = i.cloud.enabled ? badge(`Cloud: ${i.cloud.model}`, "b-cloud") : badge("Cloud off", "");
   const mode = badge(`Level ${i.autonomy_level}${i.dry_run ? " · dry run" : ""}`, "");
-  document.getElementById("topmeta").innerHTML = `${locals || badge("Rules only", "b-rules")} ${cloud} ${mode}`;
+  const env = i.environment || { name: "local", kind: "lab" };
+  const src = i.alert_source || {};
+  const pollErr = src.poll && src.poll.last_error;
+  const envBadge = badge(`${env.kind === "live" ? "LIVE" : "Lab"}: ${env.name}`, env.kind === "live" ? "b-live" : "b-lab");
+  const srcBadge = src.mode === "poll" ? badge(pollErr ? "Alertmanager unreachable" : "Pulling alerts", pollErr ? "b-live" : "") : "";
+  document.title = `${env.name} · AIOps Copilot`;
+  document.getElementById("topmeta").innerHTML =
+    `${envBadge} ${srcBadge} ${locals || badge("Rules only", "b-rules")} ${cloud} ${mode}`;
 }
 
 // ---------- overview ----------

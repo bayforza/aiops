@@ -114,13 +114,27 @@ The alert arrives within 1-2 minutes. Results:
 - `http://localhost:8080/incidents`: API
 - Grafana `http://localhost:3000` (admin/admin, local test cluster only), Prometheus `:9090`, Alertmanager `:9093`
 
-**To open real PRs:** set `gitops.dry_run: false` in `config.yaml` and `export GITHUB_TOKEN=...`
+**To open real PRs:** set `gitops.dry_run: false` in `environments/mac.yaml` and `export GITHUB_TOKEN=...`
 (a fine-grained token with `contents:write` + `pull_requests:write` on this repository only).
 The copilot uses a temporary git worktree and never touches your working directory. The scenario scripts
 make their "deploy" inside `gitops/apps`, so in PR mode commit and push that change first.
 
 > Alertmanager reaches the copilot via `host.docker.internal:8080` (Docker Desktop). If it does not, check
 > `kubectl -n monitoring logs alertmanager-kps-kube-prometheus-stack-alertmanager-0`.
+
+## Two environments: Mac lab and a live cluster
+
+The same code runs in the kind lab above and, read-only, against a real cluster from a Windows
+workstation (`dc01-ops-rke2-vmw`, RKE2 with Rancher Monitoring). One config file per environment
+(`environments/`), live guardrails enforced in code, alerts pulled from Alertmanager instead of a
+webhook, a read-only ServiceAccount verified by `aiops-copilot doctor`, and a red LIVE badge in the UI.
+
+```powershell
+.\scripts\ops\ops.ps1 setup; .\scripts\ops\ops.ps1 rbac; .\scripts\ops\ops.ps1 kubeconfig
+.\scripts\ops\ops.ps1 connect; .\scripts\ops\ops.ps1 doctor; .\scripts\ops\ops.ps1 run
+```
+
+Guide: [docs/environments.md](docs/environments.md). Decision: [ADR 0002](docs/adr/0002-two-environments.md).
 
 ## Model evaluation (eval)
 
@@ -163,7 +177,11 @@ The model writes `root_cause` in the language set by `llm.language` (default `en
 | `src/aiops_copilot/ui/` | The incident UI (plain HTML/CSS/JS) |
 | `runbooks/` | Approved fixes (the model only picks from these) |
 | `gitops/apps/` | Demo applications and failure scenarios |
-| `deploy/` | kind and monitoring stack values |
+| `environments/` | `base.yaml` + one file per environment (`mac.yaml` lab, `ops.example.yaml` live) |
+| `src/aiops_copilot/alertsource.py` | Pull mode: active alerts from the Alertmanager API |
+| `src/aiops_copilot/doctor.py` | Environment preflight, read-only proof via SelfSubjectAccessReview |
+| `deploy/` | kind and monitoring stack values; `deploy/ops/` read-only RBAC for a live cluster |
+| `scripts/ops/ops.ps1` | Windows: RBAC, read-only kubeconfig, port-forwards, doctor, run |
 | `eval/` | Recorded incidents and accuracy/latency measurement |
 
 ## Roadmap
@@ -176,6 +194,7 @@ The model writes `root_cause` in the language set by `llm.language` (default `en
 | 3b | PostgreSQL + pgvector, RAG over past incidents and ratings, interactive Slack/Teams buttons | Next |
 | 4 | Remediation: real GitHub PRs, ArgoCD tracking and post-deploy verification, Terraform plan + approval, Ansible/AWX, Jira/ServiceNow tickets | Planned |
 | E1-E6 | Engines: k8sgpt as a signal provider, HolmesGPT as deep investigation, behind our decision layer. See [ROADMAP.md](ROADMAP.md) | E1 done |
+| 3c | Two environments: Mac lab + live cluster from Windows (poll mode, read-only SA, live guardrails, doctor) | This release |
 | ★ | Tempo traces, Elasticsearch/Graylog, Helm chart + RBAC + Dockerfile + CI, 20+ scenarios, demo video | Planned |
 
 ## Contributing and license

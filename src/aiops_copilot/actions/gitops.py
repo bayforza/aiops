@@ -72,8 +72,8 @@ class GitOpsActor:
         except PatchError as exc:
             return ActionRecord(kind="dry_run_patch", status="failed", detail=str(exc))
         self.output_dir.mkdir(parents=True, exist_ok=True)
-        (self.output_dir / f"{incident.id}.patch").write_text(patch.diff)
-        (self.output_dir / f"{incident.id}-pr.md").write_text(render_pr_body(incident, patch))
+        (self.output_dir / f"{incident.id}.patch").write_text(patch.diff, encoding="utf-8")
+        (self.output_dir / f"{incident.id}-pr.md").write_text(render_pr_body(incident, patch), encoding="utf-8")
         return ActionRecord(kind="dry_run_patch", status="written", detail=patch.summary, diff=patch.diff)
 
     async def _pull_request(self, incident: Incident) -> ActionRecord:

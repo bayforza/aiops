@@ -35,7 +35,7 @@ FIXTURES = Path(__file__).with_name("fixtures.yaml")
 
 
 def load_fixtures(path: Path = FIXTURES) -> list[dict]:
-    return yaml.safe_load(path.read_text())
+    return yaml.safe_load(path.read_text(encoding="utf-8"))
 
 
 async def run_case(case: dict, settings, runbooks: RunbookStore, llm: LLMClient | None,
@@ -150,7 +150,7 @@ def main() -> int:
     out.mkdir(parents=True, exist_ok=True)
     tag = "rules" if args.no_llm else settings.llm.model.replace(":", "_").replace("/", "_")
     (out / f"results-{tag}.json").write_text(
-        json.dumps({"summary": summary, "results": results}, indent=2, ensure_ascii=False))
+        json.dumps({"summary": summary, "results": results}, indent=2, ensure_ascii=False), encoding="utf-8")
     return 0
 
 

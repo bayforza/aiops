@@ -68,7 +68,7 @@ def find_deployment(root: Path, workload: str, namespace: str | None = None) -> 
     y = _yaml()
     for path in sorted(root.rglob("*.y*ml")):
         try:
-            docs = list(y.load_all(path.read_text()))
+            docs = list(y.load_all(path.read_text(encoding="utf-8")))
         except Exception:  # noqa: BLE001 - skip files that are not plain YAML (templates etc.)
             continue
         for i, doc in enumerate(docs):
@@ -140,12 +140,12 @@ def apply_action(repo_root: Path, manifests_dir: str, action: str, workload: str
     repo_root = Path(repo_root)
     path, index = find_deployment(repo_root / manifests_dir, workload, namespace)
     y = _yaml()
-    original = path.read_text()
+    original = path.read_text(encoding="utf-8")
     docs = list(y.load_all(original))
     summary = ACTIONS[action](docs[index], params)
     buf = io.StringIO()
     y.dump_all(docs, buf)
     updated = buf.getvalue()
     if write:
-        path.write_text(updated)
+        path.write_text(updated, encoding="utf-8")
     return PatchResult(path=path.relative_to(repo_root), original=original, updated=updated, summary=summary)

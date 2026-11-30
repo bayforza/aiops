@@ -1,0 +1,28 @@
+# Lab: the kind cluster on the MacBook. Faults are produced on purpose (make scenario-*).
+#   make up && make run            (ENV=mac is the default)
+extends: base.yaml
+
+environment:
+  name: mac-kind
+  kind: lab
+
+alert_source:
+  mode: webhook          # Alertmanager in kind posts to host.docker.internal:8080
+
+prometheus:
+  url: http://localhost:9090
+loki:
+  url: http://localhost:3100
+kubernetes:
+  enabled: true
+  context: kind-aiops
+
+gitops:
+  repo_path: .
+  manifests_dir: gitops/apps
+  github_repo: bayforza/aiops
+  base_branch: main
+
+output_dir: out/mac
+audit_path: out/mac/audit.jsonl
+store_path: out/mac/aiops.db

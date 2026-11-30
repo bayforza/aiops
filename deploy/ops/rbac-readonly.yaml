@@ -1,0 +1,53 @@
+# Read-only identity for the AIOps copilot on a live cluster.
+# Applied once by a cluster admin:  kubectl --context dc01-ops-rke2-vmw apply -f deploy/ops/rbac-readonly.yaml
+# No write verbs, no secrets, no configmaps, no exec, no port-forward. `aiops-copilot doctor` verifies this
+# from the copilot's side with SelfSubjectAccessReview.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: aiops-system
+  labels:
+    app.kubernetes.io/part-of: aiops-copilot
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: aiops-copilot-ro
+  namespace: aiops-system
+  labels:
+    app.kubernetes.io/part-of: aiops-copilot
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: aiops-copilot-readonly
+  labels:
+    app.kubernetes.io/part-of: aiops-copilot
+rules:
+  - apiGroups: [""]
+    resources: [pods, events, nodes, namespaces, services, endpoints, persistentvolumeclaims]
+    verbs: [get, list, watch]
+  - apiGroups: [apps]
+    resources: [deployments, replicasets, statefulsets, daemonsets]
+    verbs: [get, list, watch]
+  - apiGroups: [batch]
+    resources: [jobs, cronjobs]
+    verbs: [get, list, watch]
+  - apiGroups: [events.k8s.io]
+    resources: [events]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: aiops-copilot-readonly
+  labels:
+    app.kubernetes.io/part-of: aiops-copilot
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: aiops-copilot-readonly
+subjects:
+  - kind: ServiceAccount
+    name: aiops-copilot-ro
+    namespace: aiops-system

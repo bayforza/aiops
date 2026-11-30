@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class LLMConfig(BaseModel):
@@ -51,14 +51,63 @@ class CloudConfig(BaseModel):
     local_only_classifications: list[str] = Field(default_factory=lambda: ["restricted", "confidential"])
 
 
+class HttpAuth(BaseModel):
+    """How to reach an HTTP source that is not on localhost (ingress, internal CA, auth proxy).
+
+    Secrets are never written in the file: only the names of the environment variables holding them.
+    """
+
+    ca_file: str | None = None  # PEM bundle of the internal CA; unset = system trust store
+    token_env: str | None = None  # bearer token read from this env var
+    username: str | None = None  # basic auth
+    password_env: str | None = None
+    headers: dict[str, str] = Field(default_factory=dict)  # e.g. X-Scope-OrgID for multi-tenant Loki
+
+
 class PrometheusConfig(BaseModel):
     enabled: bool = True
     url: str = "http://localhost:9090"
+    auth: HttpAuth = Field(default_factory=HttpAuth)
 
 
 class LokiConfig(BaseModel):
     enabled: bool = True
     url: str = "http://localhost:3100"
+    auth: HttpAuth = Field(default_factory=HttpAuth)
+
+
+class AlertSourceConfig(BaseModel):
+    """Where alerts come from.
+
+    webhook: Alertmanager pushes to /webhook/alertmanager (the lab: kind reaches the Mac).
+    poll: the copilot pulls active alerts from the Alertmanager API (a live cluster that cannot reach
+    the workstation; nothing is changed in the cluster's Alertmanager configuration).
+    """
+
+    mode: Literal["webhook", "poll"] = "webhook"
+    alertmanager_url: str = "http://localhost:9093"
+    auth: HttpAuth = Field(default_factory=HttpAuth)
+    interval_s: float = 30.0
+    # Start small on a live cluster: only these namespaces (empty = all), never these.
+    namespaces: list[str] = Field(default_factory=list)
+    exclude_namespaces: list[str] = Field(default_factory=list)
+    severities: list[str] = Field(default_factory=list)  # empty = all
+    include_silenced: bool = False  # silenced or inhibited alerts are skipped by default
+
+
+class EnvironmentConfig(BaseModel):
+    """Which environment this config describes. "live" turns on guardrails (see Settings._live_guardrails)."""
+
+    name: str = "local"
+    kind: Literal["lab", "live"] = "lab"
+    # On a live environment these must be switched on explicitly, next to the setting they unlock.
+    allow_pull_requests: bool = False
+    allow_cloud: bool = False
+
+
+class ServerConfig(BaseModel):
+    host: str = "0.0.0.0"
+    port: int = 8080
 
 
 class KubernetesConfig(BaseModel):
@@ -136,6 +185,9 @@ class NotifyConfig(BaseModel):
 
 
 class Settings(BaseModel):
+    environment: EnvironmentConfig = Field(default_factory=EnvironmentConfig)
+    server: ServerConfig = Field(default_factory=ServerConfig)
+    alert_source: AlertSourceConfig = Field(default_factory=AlertSourceConfig)
     llm: LLMConfig = Field(default_factory=LLMConfig)
     # More local models, tried in order when the one before fails or times out.
     local_llms: list[LLMConfig] = Field(default_factory=list)
@@ -155,6 +207,22 @@ class Settings(BaseModel):
     # SQLite file holding incidents, received alerts and operator feedback for the UI.
     store_path: str = "out/aiops.db"
 
+    @model_validator(mode="after")
+    def _live_guardrails(self) -> Settings:
+        """A live environment is read-only unless the operator unlocks something on purpose, in the file."""
+        if self.environment.kind != "live":
+            return self
+        env = self.environment.name
+        if not self.gitops.dry_run and not self.environment.allow_pull_requests:
+            raise ValueError(f"environment {env!r} is live: gitops.dry_run must stay true "
+                             "unless environment.allow_pull_requests is true")
+        if self.cloud.enabled and not self.environment.allow_cloud:
+            raise ValueError(f"environment {env!r} is live: cloud.enabled needs environment.allow_cloud")
+        if self.kubernetes.enabled and not self.kubernetes.context:
+            raise ValueError(f"environment {env!r} is live: pin kubernetes.context so a kubectl context "
+                             "switch on the workstation can never point the copilot at another cluster")
+        return self
+
 
 _ENV_OVERRIDES = {
     "AIOPS_LLM_BASE_URL": ("llm", "base_url"),
@@ -167,11 +235,35 @@ _ENV_OVERRIDES = {
 }
 
 
+def _deep_merge(base: dict, override: dict) -> dict:
+    out = dict(base)
+    for key, value in override.items():
+        if isinstance(value, dict) and isinstance(out.get(key), dict):
+            out[key] = _deep_merge(out[key], value)
+        else:
+            out[key] = value  # lists and scalars replace, they are not appended
+    return out
+
+
+def read_layered(path: str | os.PathLike, _seen: tuple[Path, ...] = ()) -> dict:
+    """Read a YAML config; `extends: other.yaml` (relative to this file) is loaded first and overridden."""
+    p = Path(path).resolve()
+    if p in _seen:
+        raise ValueError(f"config extends loop: {' -> '.join(str(x) for x in (*_seen, p))}")
+    data = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+    parent = data.pop("extends", None)
+    if parent:
+        data = _deep_merge(read_layered(p.parent / parent, (*_seen, p)), data)
+    return data
+
+
 def load_settings(path: str | os.PathLike | None = None) -> Settings:
     data: dict = {}
     path = path or os.environ.get("AIOPS_CONFIG")
-    if path and Path(path).exists():
-        data = yaml.safe_load(Path(path).read_text()) or {}
+    if path and not Path(path).exists():
+        raise FileNotFoundError(f"config file not found: {path}")
+    if path:
+        data = read_layered(path)
     for env, (section, key) in _ENV_OVERRIDES.items():
         if env in os.environ:
             data.setdefault(section, {})[key] = os.environ[env]
