@@ -43,6 +43,9 @@ eval-rules:       ## same, rules only (no LLM): the baseline the model must beat
 demo-ui:          ## fill the UI database with the recorded incidents (then: make run, open :8080/ui/)
 	$(PY) -m eval.run_eval -c $(CONFIG) --store out/mac/aiops.db
 
+train-data:       ## operator-confirmed incidents -> out/.../training/train.jsonl for LoRA (docs/local-first.md)
+	$(PY) -m aiops_copilot.cli -c $(CONFIG) export-training-data
+
 test:
 	$(PY) -m pytest -q
 
