@@ -91,6 +91,17 @@ export AIOPS_CLOUD_API_KEY=...        # the key lives in the environment, not in
 AIOPS_CLOUD_ENABLED=true .venv/bin/python -m eval.run_eval --cloud   # cloud_route_rate, cloud_agreed
 ```
 
+### Making the local model better over time
+
+Operator ratings close the loop: confirmed incidents become the knowledge base for RAG and few-shot
+examples, and later the training data for a LoRA adapter, so the cloud is asked less and less. The methods,
+cheapest first, and how to run each one: [docs/local-first.md](docs/local-first.md)
+([ADR 0003](docs/adr/0003-local-first-learning-loop.md)).
+
+```bash
+make train-data   # operator-confirmed incidents -> out/<env>/training/train.jsonl (chat format, stays local)
+```
+
 ## Local test environment (macOS on Apple Silicon, 16 GB)
 
 Give Docker Desktop ~6 GB of RAM. Ollama runs outside the cluster, on the Mac, using Metal.

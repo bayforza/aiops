@@ -25,6 +25,11 @@ def main(argv: list[str] | None = None) -> int:
     an.add_argument("alert_file")
     sub.add_parser("audit-verify", help="check the audit log hash chain")
     sub.add_parser("doctor", help="check the environment: sources reachable, cluster access read-only")
+    ex = sub.add_parser("export-training-data",
+                        help="operator-confirmed incidents -> JSONL chat dataset for LoRA (docs/local-first.md)")
+    ex.add_argument("--out", help="output directory (default: <output_dir>/training)")
+    ex.add_argument("--include-cloud", action="store_true",
+                    help="also use answers a cloud model produced (check the provider's terms first)")
     args = p.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -39,6 +44,19 @@ def main(argv: list[str] | None = None) -> int:
         ok, msg = AuditLog(settings.audit_path).verify()
         print(msg)
         return 0 if ok else 1
+
+    if args.cmd == "export-training-data":
+        from .runbooks import RunbookStore
+        from .store import Store
+        from .training import export_dataset
+
+        out = Path(args.out or Path(settings.output_dir) / "training")
+        report = export_dataset(Store(settings.store_path), RunbookStore.from_dir(settings.runbooks_dir), out,
+                                include_cloud=args.include_cloud, budget_chars=settings.context.budget_chars,
+                                language=settings.llm.language)
+        print(report.summary())
+        print(f"dataset: {out / 'train.jsonl'}  review: {out / 'manifest.jsonl'}")
+        return 0
 
     from .factory import build_pipeline
 

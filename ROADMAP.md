@@ -85,6 +85,21 @@ We do not write new collectors or our own agent for what these already cover.
 - `kind` follows HolmesGPT's model: `local` with a local model, `cloud` otherwise
 - Comparison on the same cases: rules, rules+local, rules+local+HolmesGPT; accuracy, latency, tokens
 
+## Local-first learning loop (L0-L6)
+
+> Plan and method: [docs/local-first.md](docs/local-first.md). Decision: [ADR 0003](docs/adr/0003-local-first-learning-loop.md).
+> Goal: the local model improves with every confirmed incident, the cloud usage rate falls towards zero.
+
+- [x] L0-L1: rules, Drain3, prompt, context budget, JSON schema output
+- [x] L5 step 1: `export-training-data` / `make train-data`, operator-confirmed incidents → JSONL chat dataset
+- [ ] L2: three-model eval table, then Q4_K_M vs Q8_0 for the best one (merges with E1 and E5)
+- [ ] L3: local embeddings via Ollama (`bge-m3`), `sqlite-vec` in the lab, pgvector for production,
+      hybrid search over confirmed incidents and runbooks; feed `similar_incidents` and `past_success_rate`
+- [ ] L4: top-k similar confirmed incidents as few-shot examples in `build_messages`
+- [ ] L5 step 2: `scripts/train/` for mlx-lm (Mac) and Unsloth (GPU), train/valid split, GGUF + Ollama
+      Modelfile, adapter registered in `local_llms`, eval against the base model
+- [ ] L6: cloud usage rate per month next to accuracy in the UI
+
 ## Learning path (tied to phases)
 
 1. **LLM basics** (E1): tokens, context, sampling, structured output. Karpathy, "Intro to Large Language Models".
