@@ -68,6 +68,9 @@ class PrometheusConfig(BaseModel):
     enabled: bool = True
     url: str = "http://localhost:9090"
     auth: HttpAuth = Field(default_factory=HttpAuth)
+    # Extra label matchers added to every query, e.g. {cluster: dc01-ops-rke2-vmw} when Thanos or a
+    # central Prometheus holds several clusters. Empty = no filter (a single-cluster Prometheus).
+    labels: dict[str, str] = Field(default_factory=dict)
 
 
 class LokiConfig(BaseModel):
@@ -112,6 +115,8 @@ class ServerConfig(BaseModel):
 
 class KubernetesConfig(BaseModel):
     enabled: bool = True
+    # true when the copilot runs as a pod: the pod's ServiceAccount is used and kubeconfig/context are ignored.
+    in_cluster: bool = False
     kubeconfig: str | None = None
     context: str | None = None
 
@@ -218,7 +223,7 @@ class Settings(BaseModel):
                              "unless environment.allow_pull_requests is true")
         if self.cloud.enabled and not self.environment.allow_cloud:
             raise ValueError(f"environment {env!r} is live: cloud.enabled needs environment.allow_cloud")
-        if self.kubernetes.enabled and not self.kubernetes.context:
+        if self.kubernetes.enabled and not self.kubernetes.in_cluster and not self.kubernetes.context:
             raise ValueError(f"environment {env!r} is live: pin kubernetes.context so a kubectl context "
                              "switch on the workstation can never point the copilot at another cluster")
         return self

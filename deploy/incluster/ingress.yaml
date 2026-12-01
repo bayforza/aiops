@@ -1,0 +1,18 @@
+# Optional. The UI shows real incident data and has no login yet: put authentication in front of it
+# (e.g. oauth2-proxy or the ingress controller's auth) before enabling this in kustomization.yaml.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: aiops-copilot
+spec:
+  rules:
+    - host: aiops.example.internal     # <- your host
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: aiops-copilot
+                port:
+                  name: http

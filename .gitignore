@@ -16,3 +16,6 @@ environments/*.yaml
 !environments/*.example.yaml
 .secrets/
 *.kubeconfig
+
+# In-cluster config holds internal hostnames
+deploy/incluster/config.yaml
