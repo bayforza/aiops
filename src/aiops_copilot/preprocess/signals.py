@@ -75,6 +75,17 @@ def detect_signals(ctx: IncidentContext, reference: datetime, window_minutes: in
         if m.name == "node_disk_used" and m.max is not None and m.max >= 0.9:
             _add(s, "disk_full", f"node filesystem {m.max:.0%} used", 0.8)
 
+    # Facts from the hypervisor, databases, network, log search and traces arrive as findings.
+    for f in ctx.findings:
+        _add(s, f.kind, f"{f.source}: {f.detail}", f.weight, source=f.source, **f.data)
+    for t in ctx.traces:
+        if t.error_spans and t.downstream and t.downstream != t.service:
+            _add(s, "trace_downstream_errors", f"{t.source}: {t.error_spans}/{t.total} traces of {t.service} "
+                 f"{t.operation} fail in {t.downstream}: {t.sample}", 0.7, downstream=t.downstream)
+        elif t.error_spans:
+            _add(s, "trace_errors", f"{t.source}: {t.error_spans}/{t.total} traces of {t.service} {t.operation} "
+                 f"have errors: {t.sample}", 0.5)
+
     rollouts = sorted(
         (c for c in ctx.changes if c.source == "k8s-rollout" and c.revision),
         key=lambda c: int(c.revision or 0),
@@ -95,10 +106,25 @@ _RULES: list[tuple[Category, set[str], set[str]]] = [
     (Category.IMAGE_PULL, {"image_pull"}, set()),
     (Category.OOM, {"oom_killed"}, set()),
     (Category.CONFIG_ERROR, {"config_error"}, set()),
+    # A host or VM that is down explains a full datastore or anything else above it.
+    (Category.INFRASTRUCTURE, {"host_disconnected"}, set()),
+    (Category.INFRASTRUCTURE, {"vm_powered_off"}, set()),
+    (Category.INFRASTRUCTURE, {"node_not_ready"}, set()),
     (Category.DISK_FULL, {"disk_full"}, set()),
     (Category.BAD_DEPLOY, {"crash_loop", "recent_rollout"}, set()),
     (Category.DEPENDENCY, {"dependency_down"}, set()),
     (Category.OOM, {"memory_near_limit"}, {"crash_loop"}),
+    # Below the pod: hypervisor alarms, databases, the network, failing dependencies seen in traces.
+    (Category.INFRASTRUCTURE, {"hypervisor_alarm"}, set()),
+    (Category.DATABASE, {"db_connections_exhausted"}, set()),
+    (Category.DATABASE, {"db_lock_waits"}, set()),
+    (Category.DATABASE, {"db_replication_lag"}, set()),
+    (Category.DATABASE, {"db_long_queries"}, set()),
+    (Category.NETWORK, {"dns_failures"}, set()),
+    (Category.NETWORK, {"network_errors"}, set()),
+    (Category.NETWORK, {"endpoint_unreachable"}, set()),
+    (Category.NETWORK, {"tcp_retransmits"}, set()),
+    (Category.DEPENDENCY, {"trace_downstream_errors"}, set()),
     (Category.PROBE_FAILURE, {"probe_failure"}, set()),
 ]
 
@@ -110,6 +136,10 @@ _SUMMARY_TR = {
     Category.BAD_DEPLOY: "The application crashes on the new image from the latest deploy; a change-induced failure.",
     Category.DEPENDENCY: "The application cannot reach a service it depends on (DB, API, DNS).",
     Category.PROBE_FAILURE: "Readiness/liveness probe failing; the application does not answer healthy in time.",
+    Category.INFRASTRUCTURE: "The host or virtual machine under the workload is failing (hypervisor, node or VM).",
+    Category.DATABASE: "The database is the bottleneck: connections exhausted, lock waits, replication lag or "
+                       "long-running queries.",
+    Category.NETWORK: "Network problem: DNS failures, interface errors, packet loss or an unreachable endpoint.",
     Category.UNKNOWN: "No definitive root-cause signal found; manual investigation needed.",
 }
 

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "aiops-copilot"
-version = "0.2.0"
+version = "0.3.0"
 description = "Local, read-only AIOps incident copilot: RCA with a local LLM and GitOps pull requests"
 readme = "README.md"
 license = "Apache-2.0"
@@ -24,6 +24,14 @@ dependencies = [
 dev = ["pytest>=8", "respx>=0.21", "ruff>=0.4"]
 # Claude as the cloud second opinion (cloud.provider: anthropic).
 claude = ["anthropic>=2.0"]
+# LDAP / Active Directory login (auth.ldap).
+ldap = ["ldap3>=2.9"]
+# PostgreSQL + pgvector knowledge base (knowledge.backend: pgvector).
+pgvector = ["psycopg[binary]>=3.1"]
+# Database inspection (database.targets): PostgreSQL and MySQL/MariaDB.
+databases = ["psycopg[binary]>=3.1", "PyMySQL>=1.1"]
+# Everything the container image ships with.
+all = ["anthropic>=2.0", "ldap3>=2.9", "psycopg[binary]>=3.1", "PyMySQL>=1.1"]
 
 [project.scripts]
 aiops-copilot = "aiops_copilot.cli:main"

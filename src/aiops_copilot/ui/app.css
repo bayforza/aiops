@@ -89,7 +89,7 @@ tbody tr.click:hover { background: var(--panel-2); }
 .seg button { border: 0; background: var(--panel); color: var(--muted); padding: 6px 12px; cursor: pointer; font: inherit; }
 .seg button + button { border-left: 1px solid var(--line); }
 .seg button.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
-input[type=search], input[type=text], select, textarea { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
+input[type=search], input[type=text], input[type=password], select, textarea { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
 textarea { width: 100%; min-height: 64px; resize: vertical; }
 .btn { font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--text); border-radius: 8px; padding: 6px 12px; cursor: pointer; font-weight: 550; }
 .btn:hover { background: var(--panel-2); }
@@ -136,3 +136,18 @@ details summary { cursor: pointer; color: var(--accent); }
 /* environment: a live cluster must never be mistaken for the lab */
 .b-live { background: #b42318; color: #fff; border-color: #b42318; font-weight: 600; }
 .b-lab { background: #e7f1ff; color: #1d4ed8; border-color: #bfdbfe; }
+
+/* memory, grouping, verification, login */
+.b-memory { background: var(--ok-soft); color: var(--ok); }
+.b-grouped { background: var(--accent-soft); color: var(--accent); }
+.b-watching { background: var(--warn-soft); color: var(--warn); }
+.b-worked { background: var(--ok-soft); color: var(--ok); }
+.b-failed { background: var(--bad-soft); color: var(--bad); }
+.userbox { display: flex; gap: 6px; align-items: center; font-size: 13px; }
+.login-wrap { min-height: 100vh; display: grid; place-items: center; padding: 24px; }
+.login { width: 100%; max-width: 360px; }
+.login h1 { font-size: 20px; margin: 0 0 4px; }
+.login label { display: block; margin-top: 12px; font-weight: 550; }
+.login input { width: 100%; margin-top: 4px; }
+.login .btn { width: 100%; margin-top: 16px; padding: 8px 12px; }
+.login .err { color: var(--bad); min-height: 1.5em; margin-top: 8px; }

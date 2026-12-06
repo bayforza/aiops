@@ -1,0 +1,44 @@
+{{- if .Values.networkPolicy.enabled }}
+# Who may reach the copilot: pods in its own namespace, the namespaces listed in values (Alertmanager for the
+# webhook, the ingress controller for the UI) and port-forward. Outbound is not restricted: the sources differ
+# per site.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "aiops.fullname" . }}
+  labels: {{- include "aiops.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "aiops.selector" . | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {}
+        {{- range .Values.networkPolicy.allowNamespaces }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ . }}
+        {{- end }}
+      ports:
+        - port: http
+{{- if .Values.ollama.enabled }}
+---
+# Only the copilot (and HolmesGPT in this namespace) talk to the model.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "aiops.fullname" . }}-ollama
+  labels: {{- include "aiops.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: ollama
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {}
+      ports:
+        - port: 11434
+{{- end }}
+{{- end }}

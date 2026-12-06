@@ -1,0 +1,121 @@
+# Loaded after kubernetes.yaml (files load in name order; the first runbook of a category is its default).
+# Runbooks below the pod and around it: hypervisor, hosts, databases, network, dependencies seen in traces.
+# All manual: the copilot explains and routes; a person (or the platform team's own automation) acts.
+
+- id: host-down
+  title: Hypervisor host or node not responding
+  category: infrastructure
+  match:
+    signals: [host_disconnected, node_not_ready]
+    alerts: [KubeNodeNotReady, NodeDown, HostDown, VMwareHostDisconnected, NutanixHostDown]
+  description: An ESXi/AHV host or a Kubernetes node stopped responding; the workloads on it fail together.
+  steps:
+    - Check the host's hardware and management interface (iDRAC/iLO/IPMI) and vCenter/Prism events.
+    - Confirm HA restarted the VMs elsewhere; if not, place the host in maintenance and evacuate.
+    - Cordon and drain an affected Kubernetes node once it is reachable; open a hardware ticket.
+  remediation:
+    kind: manual
+
+- id: vm-powered-off
+  title: Virtual machine powered off or crashed
+  category: infrastructure
+  match:
+    signals: [vm_powered_off, hypervisor_alarm]
+    alerts: [VMDown, HostDown, TargetDown]
+  description: The VM under the service is off, suspended or crashed.
+  steps:
+    - Read the VM's events in vCenter/Prism for who or what powered it off (HA, admission control, a person).
+    - Check the guest OS logs after it starts again (kernel panic, out of memory, disk full).
+    - If it was a planned change, route the alert to the change owner.
+  remediation:
+    kind: manual
+
+- id: datastore-full
+  title: Datastore or storage container almost full
+  category: disk_full
+  match:
+    signals: []
+    alerts: [VMwareDatastoreFull, NutanixStorageContainerFull]
+  description: VMs on a full datastore pause or fail to write; snapshots are the usual cause.
+  steps:
+    - List snapshots older than a few days and thin-provisioned disks that grew.
+    - Storage vMotion VMs to another datastore if space cannot be freed quickly.
+  remediation:
+    kind: manual
+
+- id: db-connections
+  title: Database connections exhausted
+  category: database
+  match:
+    signals: [db_connections_exhausted]
+    alerts: [PostgresqlTooManyConnections, MysqlTooManyConnections]
+  description: Clients cannot open new connections; often a connection leak or a pool sized above max_connections.
+  steps:
+    - Group pg_stat_activity / processlist by application and state; idle-in-transaction sessions point at a leak.
+    - Compare the total of all client pool sizes with max_connections; put a pooler (PgBouncer, ProxySQL) in front.
+  remediation:
+    kind: manual
+
+- id: db-locks
+  title: Lock waits and long-running queries
+  category: database
+  match:
+    signals: [db_lock_waits, db_long_queries]
+    alerts: [PostgresqlSlowQueries, MysqlSlowQueries, HighLatency]
+  description: Sessions wait on locks held by a long transaction or a migration; latency rises for everyone.
+  steps:
+    - Find the blocking session (pg_blocking_pids / sys.innodb_lock_waits) and its application.
+    - Ask its owner before terminating it; check whether a deploy or a batch job started it.
+  remediation:
+    kind: manual
+
+- id: db-replication-lag
+  title: Replica lag
+  category: database
+  match:
+    signals: [db_replication_lag]
+    alerts: [PostgresqlReplicationLag, MysqlReplicationLag]
+  description: Reads from replicas return stale data; failover would lose transactions.
+  steps:
+    - Check replica I/O and network; look for a long query on the replica holding back replay.
+  remediation:
+    kind: manual
+
+- id: network-dns
+  title: DNS failures
+  category: network
+  match:
+    signals: [dns_failures]
+    alerts: [CoreDNSErrorsHigh, KubeDNSDown]
+  description: Name resolution fails (SERVFAIL/REFUSED); services cannot find each other or external hosts.
+  steps:
+    - Check CoreDNS pods, their upstream resolvers and the forward configuration.
+    - Test resolution from an affected pod's node; check NodeLocal DNSCache if used.
+  remediation:
+    kind: manual
+
+- id: network-errors
+  title: Interface errors, packet loss or unreachable endpoint
+  category: network
+  match:
+    signals: [network_errors, tcp_retransmits, endpoint_unreachable]
+    alerts: [NodeNetworkReceiveErrs, NodeNetworkTransmitErrs, ProbeFailed, BlackboxProbeFailed]
+  description: Packets are dropped or retransmitted on the node, or a probe cannot reach the endpoint.
+  steps:
+    - Check the NIC, bond and switch port counters for the node; compare with other nodes on the same switch.
+    - Check MTU along the path (overlay networks need a smaller MTU) and recent firewall/NetworkPolicy changes.
+  remediation:
+    kind: manual
+
+- id: dependency-traces
+  title: A downstream service fails (seen in traces)
+  category: dependency
+  match:
+    signals: [trace_downstream_errors]
+    alerts: [HighErrorRate, KubePodNotReady]
+  description: The alerting service is healthy itself; its calls fail in a dependency shown in the traces.
+  steps:
+    - Open the sample trace and follow the failing span to the dependency.
+    - Route the incident to the dependency's team; consider a circuit breaker or timeout on the caller.
+  remediation:
+    kind: manual

@@ -1,0 +1,4 @@
+# Ollama model built from the LoRA-tuned GGUF. The copilot sends its own system prompt and JSON schema.
+FROM __GGUF__
+PARAMETER temperature 0.1
+PARAMETER num_ctx 8192

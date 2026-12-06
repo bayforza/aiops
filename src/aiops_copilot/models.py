@@ -21,6 +21,10 @@ class Category(StrEnum):
     PROBE_FAILURE = "probe_failure"
     DISK_FULL = "disk_full"
     DEPENDENCY = "dependency"
+    # Layers beyond the pod: hypervisor and hosts, databases, the network.
+    INFRASTRUCTURE = "infrastructure"
+    DATABASE = "database"
+    NETWORK = "network"
     UNKNOWN = "unknown"
 
 
@@ -41,6 +45,11 @@ class Target(BaseModel):
     pod: str | None = None
     container: str | None = None
     workload: str | None = None  # Deployment name
+    # Targets outside Kubernetes (or below it), taken from alert labels.
+    host: str | None = None  # node, ESXi/AHV host or Linux server
+    vm: str | None = None  # virtual machine name in vCenter / Prism
+    service: str | None = None  # application service name (traces, log search)
+    database: str | None = None
 
 
 class ContainerState(BaseModel):
@@ -79,6 +88,29 @@ class Change(BaseModel):
     revision: str | None = None
 
 
+class Finding(BaseModel):
+    """A fact from a source other than the pod itself: hypervisor, database, network, traces, log search."""
+
+    source: str  # vmware | nutanix | database | network | elasticsearch | graylog | tempo | jaeger | git
+    kind: str  # becomes a Signal kind, e.g. host_disconnected, db_lock_waits, trace_downstream_errors
+    detail: str
+    weight: float = 0.6
+    data: dict[str, Any] = Field(default_factory=dict)
+
+
+class TraceSummary(BaseModel):
+    """A few error traces condensed to what the model needs: which operation fails where."""
+
+    source: str  # tempo | jaeger
+    service: str
+    operation: str
+    error_spans: int = 0
+    total: int = 0
+    downstream: str | None = None  # the service where the error span sits, if not the alert's own
+    sample: str = ""
+    p95_ms: float | None = None
+
+
 class IncidentContext(BaseModel):
     containers: list[ContainerState] = Field(default_factory=list)
     events: list[str] = Field(default_factory=list)
@@ -86,6 +118,8 @@ class IncidentContext(BaseModel):
     log_templates: list[LogTemplate] = Field(default_factory=list)
     metrics: list[MetricSummary] = Field(default_factory=list)
     changes: list[Change] = Field(default_factory=list)
+    findings: list[Finding] = Field(default_factory=list)
+    traces: list[TraceSummary] = Field(default_factory=list)
     errors: list[str] = Field(default_factory=list)  # collector failures, kept for transparency
 
 
@@ -122,7 +156,11 @@ class RCAResult(BaseModel):
     second_opinion: dict[str, Any] | None = None
     # Escalation to a deep investigation engine such as HolmesGPT (pipeline._escalate).
     deep_investigation: dict[str, Any] | None = None
-    # Who produced the final answer: {"name", "model", "kind": rules | local | cloud}.
+    # A verified resolution reused without asking any model (knowledge.py), or None.
+    memory: dict[str, Any] | None = None
+    # Similar past incidents given to the model as examples (RAG), most similar first.
+    similar: list[dict[str, Any]] = Field(default_factory=list)
+    # Who produced the final answer: {"name", "model", "kind": rules | memory | local | cloud}.
     answered_by: dict[str, str] = Field(default_factory=lambda: {"name": "rules", "model": "", "kind": "rules"})
 
 
@@ -161,3 +199,10 @@ class Incident(BaseModel):
     # When the webhook received the alert (the analysis may wait in the queue before it starts).
     received_at: datetime | None = None
     status: str = "open"  # open | acknowledged | resolved
+    # Alert grouping (correlate.py): the group this incident leads and the alerts folded into it.
+    group_id: str | None = None
+    related_alerts: list[dict[str, Any]] = Field(default_factory=list)
+    # Learned resolutions (knowledge.py): the signature this incident is known by.
+    signature: str | None = None
+    # Post-action verification (verify.py): {"status": watching|worked|failed, "applied_at", "until", ...}
+    verification: dict[str, Any] | None = None

@@ -10,12 +10,14 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import RedirectResponse
+from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import __version__
+from .auth import COOKIE, Authenticator, AuthError, User
+from .correlate import Correlator
 from .models import Alert, Incident, utcnow
 from .pipeline import Pipeline
 from .stats import compute
@@ -44,6 +46,20 @@ class StatusIn(BaseModel):
     status: Literal["open", "acknowledged", "resolved"]
 
 
+class AppliedIn(BaseModel):
+    note: str = Field("", max_length=500)
+
+
+class LoginIn(BaseModel):
+    username: str = Field(..., min_length=1, max_length=200)
+    password: str = Field(..., max_length=500)
+
+
+# Which role each write endpoint needs; every other /api call needs "viewer" when auth is on.
+_WRITE_ROLE = "operator"
+_OPEN_PATHS = ("/healthz", "/api/login", "/api/logout", "/ui/login.html", "/ui/app.css", "/ui/login.js")
+
+
 def summary(inc: Incident, vote: dict[str, Any] | None) -> dict[str, Any]:
     a = inc.analysis
     pr = next((x.url for x in inc.actions if x.url), None)
@@ -54,28 +70,63 @@ def summary(inc: Incident, vote: dict[str, Any] | None) -> dict[str, Any]:
         "evidence_score": a.evidence_score, "source": a.source, "route": a.route, "answered_by": a.answered_by,
         "runbook_id": a.runbook_id, "remediation_kind": a.remediation.kind, "pr_url": pr,
         "total_ms": inc.timings_ms.get("total"), "vote": vote,
+        "group_id": inc.group_id, "verification": (inc.verification or {}).get("status"),
+        "memory": bool(a.memory),
         # Kept for clients of the first API version.
         "actions": [x.model_dump(exclude={"diff"}) for x in inc.actions],
     }
 
 
 def create_app(pipeline: Pipeline, dedupe_seconds: int = 900, max_concurrent: int = 1,
-               store: Store | None = None, poller: Any = None) -> FastAPI:
-    """poller: an AlertmanagerPoller for pull mode (alert_source.mode: poll); None = webhook only."""
+               store: Store | None = None, poller: Any = None, correlator: Correlator | None = None,
+               verifier: Any = None, auth: Authenticator | None = None) -> FastAPI:
+    """poller: an AlertmanagerPoller for pull mode (alert_source.mode: poll); None = webhook only.
+    correlator: alert grouping (defaults to one built from the settings). verifier: post-action
+    verification (verify.Verifier); its loop runs in the background. auth: login (auth.Authenticator)."""
     poll_state: dict[str, Any] = {"last_ok": None, "last_error": None, "polls": 0}
+    store = store or Store(":memory:")
+    correlator = correlator or Correlator(pipeline.s.correlation, store)
+    if auth is None and pipeline.s.auth.enabled:
+        auth = Authenticator(pipeline.s.auth)
 
     @contextlib.asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-        task = asyncio.create_task(poll_loop()) if poller is not None else None
+        loops = []
+        if poller is not None:
+            loops.append(asyncio.create_task(poll_loop()))
+        if verifier is not None and pipeline.s.verification.enabled:
+            loops.append(asyncio.create_task(verify_loop()))
         yield
-        if task:
+        for task in loops:
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await task
 
     app = FastAPI(title="AIOps Copilot", version=__version__, lifespan=lifespan)
-    store = store or Store(":memory:")
+
+    @app.middleware("http")
+    async def require_login(request: Request, call_next):
+        path = request.url.path
+        if auth is None or path.startswith(_OPEN_PATHS):
+            return await call_next(request)
+        if path.startswith("/webhook/"):
+            if not auth.webhook_ok(request.headers.get("authorization")):
+                return JSONResponse({"detail": "invalid webhook token"}, status_code=401)
+            return await call_next(request)
+        user = auth.read(request.cookies.get(COOKIE))
+        if user is None:
+            if path.startswith("/ui") or path == "/":
+                return RedirectResponse("/ui/login.html")
+            return JSONResponse({"detail": "login required"}, status_code=401)
+        if request.method not in ("GET", "HEAD") and not user.can(_WRITE_ROLE):
+            return JSONResponse({"detail": f"role {user.role} cannot change anything"}, status_code=403)
+        request.state.user = user
+        return await call_next(request)
+
+    def current_user(request: Request) -> User | None:
+        return getattr(request.state, "user", None)
     recent: dict[str, float] = {}
+    knowledge = pipeline.knowledge
     # One analysis at a time by default: a CPU-hosted model serves requests sequentially anyway.
     sem = asyncio.Semaphore(max_concurrent)
     tasks: set[asyncio.Task] = set()
@@ -84,12 +135,19 @@ def create_app(pipeline: Pipeline, dedupe_seconds: int = 900, max_concurrent: in
         if pipeline.audit:
             pipeline.audit.append(event, incident_id, **data)
 
-    async def process(alert: Alert, alert_id: int, received_at) -> None:
+    async def process(alert: Alert, alert_id: int, received_at, group_id: str | None = None) -> None:
         async with sem:
             try:
                 inc = await pipeline.run(alert, received_at=received_at)
+                inc.group_id = group_id
                 store.save_incident(inc)
                 store.link_alert(alert_id, inc.id)
+                if group_id:
+                    correlator.link_incident(group_id, inc.id)
+                    for row in store.alerts(500):  # alerts that joined the group while it was analysed
+                        if row["decision"] == "grouped" and row["incident_id"] is None and \
+                                row.get("annotations", {}).get("_group") == group_id:
+                            store.link_alert(row["id"], inc.id, "grouped")
             except Exception:  # noqa: BLE001
                 log.exception("analysis failed for %s", alert.name)
                 store.link_alert(alert_id, None, "failed")
@@ -105,20 +163,29 @@ def create_app(pipeline: Pipeline, dedupe_seconds: int = 900, max_concurrent: in
         return {"status": "ok"}
 
     def ingest(alerts: list[Alert]) -> dict[str, Any]:
-        """Shared by the webhook and the poller: record, deduplicate, queue firing alerts, close resolved ones."""
+        """Shared by the webhook and the poller: record, deduplicate, group, queue new problems, close resolved."""
         now = time.time()
-        accepted, skipped = [], []
+        accepted, grouped, skipped = [], [], []
         for alert in alerts:
             key = alert.fingerprint or str(sorted(alert.labels.items()))
             if alert.status != "firing":
-                # Alertmanager says the alert cleared: close the incident it opened.
+                # Alertmanager says the alert cleared. The incident closes when its whole group has cleared.
                 store.record_alert(alert, "resolved")
-                for row in store.alerts(2000):
-                    if row["fingerprint"] == alert.fingerprint and row["incident_id"] and alert.fingerprint:
-                        inc = store.set_status(row["incident_id"], "resolved")
-                        if inc:
-                            audit("status_changed", inc.id, status="resolved", by="alertmanager")
-                        break
+                group = correlator.resolve(alert)
+                if group is not None and group.incident_id:
+                    inc = store.set_status(group.incident_id, "resolved")
+                    if inc:
+                        audit("status_changed", inc.id, status="resolved", by="alertmanager",
+                              group=group.id, alerts=group.count)
+                elif group is None and alert.fingerprint and not any(
+                        alert.fingerprint in g.firing for g in correlator.groups.values() if g.status == "open"):
+                    for row in store.alerts(2000):  # an alert from before grouping existed
+                        if row["fingerprint"] == alert.fingerprint and row["incident_id"]:
+                            inc = store.get_incident(row["incident_id"])
+                            if inc and not inc.group_id:
+                                store.set_status(inc.id, "resolved")
+                                audit("status_changed", inc.id, status="resolved", by="alertmanager")
+                            break
                 skipped.append(alert.name)
                 continue
             if now - recent.get(key, 0) < dedupe_seconds:
@@ -126,12 +193,32 @@ def create_app(pipeline: Pipeline, dedupe_seconds: int = 900, max_concurrent: in
                 skipped.append(alert.name)
                 continue
             recent[key] = now
+            decision = correlator.assign(alert)
+            g = decision.group
+            if not decision.new:
+                # Same problem as an open group: shown with that incident, not analysed or notified again.
+                rec = alert.model_copy(update={"annotations": {**alert.annotations, "_group": g.id}})
+                store.record_alert(rec, "grouped", g.incident_id)
+                if g.incident_id:
+                    audit("alert_grouped", g.incident_id, alert=alert.name, reason=decision.reason, group=g.id,
+                          alerts=g.count)
+                grouped.append(alert.name)
+                continue
             alert_id = store.record_alert(alert, "queued")
-            task = asyncio.create_task(process(alert, alert_id, utcnow()))
+            task = asyncio.create_task(process(alert, alert_id, utcnow(), g.id))
             tasks.add(task)
             task.add_done_callback(tasks.discard)
             accepted.append(alert.name)
-        return {"accepted": accepted, "skipped": skipped}
+        return {"accepted": accepted, "grouped": grouped, "skipped": skipped}
+
+    async def verify_loop() -> None:
+        while True:
+            try:
+                for inc in await verifier.check_once():
+                    log.info("verification of %s: %s", inc.id, inc.verification.get("status"))
+            except Exception as exc:  # noqa: BLE001 - keep checking
+                log.warning("verification pass failed: %s", exc)
+            await asyncio.sleep(pipeline.s.verification.check_interval_s)
 
     async def poll_loop() -> None:
         interval = pipeline.s.alert_source.interval_s
@@ -146,6 +233,37 @@ def create_app(pipeline: Pipeline, dedupe_seconds: int = 900, max_concurrent: in
                 log.warning("alertmanager poll failed: %s", exc)
                 poll_state["last_error"] = str(exc)
             await asyncio.sleep(interval)
+
+    # Login ----------------------------------------------------------------------------------
+
+    @app.post("/api/login")
+    async def api_login(body: LoginIn, response: Response) -> dict[str, Any]:
+        if auth is None:
+            return {"username": "anonymous", "role": "admin", "auth": False}
+        try:
+            user = await asyncio.to_thread(auth.login, body.username, body.password)
+        except AuthError as exc:
+            log.info("login failed for %s: %s", body.username, exc)
+            raise HTTPException(401, "invalid username or password") from None
+        except Exception as exc:  # noqa: BLE001 - e.g. LDAP unreachable
+            log.warning("login error for %s: %s", body.username, exc)
+            raise HTTPException(503, "login service unavailable") from None
+        response.set_cookie(COOKIE, auth.issue(user), httponly=True, samesite="strict",
+                            secure=pipeline.s.auth.secure_cookies, max_age=int(pipeline.s.auth.session_hours * 3600))
+        audit("login", "-", user=user.username, role=user.role, source=user.source)
+        return {"username": user.username, "role": user.role, "auth": True}
+
+    @app.post("/api/logout")
+    async def api_logout(response: Response) -> dict[str, str]:
+        response.delete_cookie(COOKIE)
+        return {"status": "logged out"}
+
+    @app.get("/api/me")
+    async def api_me(request: Request) -> dict[str, Any]:
+        user = current_user(request)
+        if user is None:
+            return {"username": "anonymous", "role": "admin", "auth": False}
+        return {"username": user.username, "role": user.role, "source": user.source, "auth": True}
 
     @app.post("/webhook/alertmanager", status_code=202)
     async def webhook(payload: AlertmanagerPayload) -> dict[str, Any]:
@@ -170,6 +288,13 @@ def create_app(pipeline: Pipeline, dedupe_seconds: int = 900, max_concurrent: in
                       "local_only_namespaces": s.cloud.local_only_namespaces},
             "autonomy_level": s.policy.autonomy_level, "min_confidence": s.policy.min_confidence,
             "dry_run": s.gitops.dry_run, "queued": len(tasks),
+            "correlation": {"enabled": s.correlation.enabled, "window_minutes": s.correlation.window_minutes,
+                            "open_groups": sum(1 for g in correlator.groups.values() if g.status == "open")},
+            "knowledge": {"enabled": knowledge is not None, "backend": s.knowledge.backend,
+                          "embedding": s.knowledge.embedding.provider, "min_verified": s.knowledge.min_verified},
+            "verification": {"enabled": verifier is not None and s.verification.enabled,
+                             "window_hours": s.verification.window_hours},
+            "auth": {"enabled": auth is not None, "ldap": s.auth.ldap.enabled},
         }
 
     @app.get("/api/incidents")
@@ -198,23 +323,47 @@ def create_app(pipeline: Pipeline, dedupe_seconds: int = 900, max_concurrent: in
             "runbook": runbook.model_dump(mode="json") if runbook else None,
             "feedback": store.feedback(incident_id),
             "timeline": pipeline.audit.events(incident_id) if pipeline.audit else [],
+            "group": (lambda g: g.to_dict() if g else None)(store.group_for_incident(incident_id)),
         }
 
     @app.post("/api/incidents/{incident_id}/feedback", status_code=201)
-    async def api_feedback(incident_id: str, body: FeedbackIn) -> dict[str, Any]:
+    async def api_feedback(incident_id: str, body: FeedbackIn, request: Request) -> dict[str, Any]:
         inc = get_or_404(incident_id)
         if body.root_cause is None and body.fix is None and not body.comment:
             raise HTTPException(422, "give a root cause vote, a fix vote or a comment")
-        fb = store.add_feedback(inc.id, body.root_cause, body.fix, body.comment, body.author)
-        audit("feedback", inc.id, root_cause=body.root_cause, fix=body.fix, author=body.author,
+        user = current_user(request)
+        author = user.username if user else body.author
+        fb = store.add_feedback(inc.id, body.root_cause, body.fix, body.comment, author)
+        audit("feedback", inc.id, root_cause=body.root_cause, fix=body.fix, author=author,
               answered_by=inc.analysis.answered_by.get("name"))
+        if knowledge is not None and body.root_cause in ("correct", "wrong"):
+            await knowledge.learn(inc, "confirmed" if body.root_cause == "correct" else "rejected")
         return fb
 
+    @app.post("/api/incidents/{incident_id}/applied")
+    async def api_applied(incident_id: str, body: AppliedIn, request: Request) -> dict[str, Any]:
+        """The operator applied the fix: start the verification window (verify.py)."""
+        inc = get_or_404(incident_id)
+        if verifier is None:
+            raise HTTPException(409, "verification is disabled")
+        user = current_user(request)
+        inc = verifier.start(inc, by=user.username if user else "operator", source="operator", note=body.note)
+        return {"id": inc.id, "verification": inc.verification}
+
+    @app.get("/api/groups")
+    async def api_groups(limit: int = 200) -> list[dict[str, Any]]:
+        return [g.to_dict() for g in store.groups(limit=max(1, min(limit, 2000)))]
+
+    @app.get("/api/knowledge")
+    async def api_knowledge() -> list[dict[str, Any]]:
+        return knowledge.entries() if knowledge is not None else []
+
     @app.post("/api/incidents/{incident_id}/status")
-    async def api_status(incident_id: str, body: StatusIn) -> dict[str, Any]:
+    async def api_status(incident_id: str, body: StatusIn, request: Request) -> dict[str, Any]:
         get_or_404(incident_id)
         inc = store.set_status(incident_id, body.status)
-        audit("status_changed", incident_id, status=body.status, by="operator")
+        user = current_user(request)
+        audit("status_changed", incident_id, status=body.status, by=user.username if user else "operator")
         return {"id": incident_id, "status": inc.status}
 
     @app.get("/api/alerts")

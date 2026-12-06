@@ -1,10 +1,10 @@
-# AIOps Copilot image. Runs as a non-root user with a read-only root filesystem (deploy/incluster/).
+# AIOps Copilot image. Runs as a non-root user with a read-only root filesystem (charts/aiops-copilot).
 # Build: docker build -t <registry>/aiops-copilot:<version> .
 FROM python:3.12-slim AS build
 WORKDIR /src
 COPY pyproject.toml README.md LICENSE ./
 COPY src ./src
-RUN pip install --no-cache-dir --prefix=/install .
+RUN pip install --no-cache-dir --prefix=/install ".[all]"
 
 FROM python:3.12-slim
 LABEL org.opencontainers.image.source="https://github.com/bayforza/aiops" \

@@ -109,7 +109,7 @@ other side pulls. Environment files other than `base.yaml`, `mac.yaml` and the e
 
 ## In-cluster on dc01-ops-rke2-vmw (monitoring nodes)
 
-Why: [ADR 0003](adr/0003-in-cluster.md). The same read-only ServiceAccount, running as a pod on
+Why: [ADR 0004](adr/0004-in-cluster.md). The same read-only ServiceAccount, running as a pod on
 mon-01/02/03 instead of the workstation.
 
 ```powershell

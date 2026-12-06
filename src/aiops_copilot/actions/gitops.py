@@ -34,7 +34,7 @@ def render_pr_body(incident: Incident, patch: PatchResult) -> str:
 {patch.summary}
 
 > This PR was opened automatically and **must not be merged without human approval**.
-> Incident ID: `{incident.id}` (audit log'da izlenebilir)
+> Incident ID: `{incident.id}` (traceable in the audit log)
 """
 
 

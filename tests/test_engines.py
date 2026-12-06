@@ -147,7 +147,8 @@ def test_unknown_engines_are_rejected():
     with pytest.raises(ValueError):
         Settings.model_validate({"signals": {"providers": ["rules", "nope"]}})
     with pytest.raises(ValueError):
-        Settings.model_validate({"investigation": {"escalation": "holmesgpt"}})  # not implemented yet
+        Settings.model_validate({"investigation": {"escalation": "k9s-magic"}})
+    assert Settings.model_validate({"investigation": {"escalation": "holmesgpt"}}).investigation.escalation
 
 
 def test_eval_summary_counts_contribution_and_harm():

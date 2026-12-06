@@ -32,9 +32,9 @@ shows a measurable gain and no new harm (the rule in ROADMAP.md).
 | L0 | Rules and log templating before any model | Why LLMs need clean input; tokens cost time on CPU | `preprocess/` (Drain3, signals), `pipeline.strong_rule` | Done |
 | L1 | Prompt, context budget, structured output | Tokens, context window, temperature, constrained decoding | `llm.py` (`SYSTEM_PROMPT`, `answer_schema`), `context.budget_chars`, `llm.temperature` | Done |
 | L2 | Choose the model and the quantization | Parameters vs speed, GGUF Q4_K_M vs Q8, KV cache | `llm` + `local_llms` chain, `make eval` per model | Next |
-| L3 | RAG: the organisation's memory | Embeddings, chunking, vector and hybrid search, reranking | `store.py` → pgvector; `confidence.assess(similar_incidents=, past_success_rate=)` already waits for it | Planned (README week 3b) |
-| L4 | Dynamic few-shot from confirmed incidents | In-context learning: the model copies good examples | `llm.build_messages` gets the top-k similar confirmed incidents as examples | Planned |
-| L5 | LoRA fine-tuning on confirmed answers (distillation) | Fine-tuning, LoRA/QLoRA, adapters, GGUF conversion | `aiops-copilot export-training-data` (`training.py`) | Export done; training scripts planned |
+| L3 | RAG: the organisation's memory | Embeddings, chunking, vector and hybrid search, reranking | `knowledge.py`, `vectors.py` (sqlite or pgvector); feeds `confidence.assess(similar_incidents=, past_success_rate=)` | Done |
+| L4 | Dynamic few-shot from verified incidents, and answers from memory | In-context learning; when not to call a model at all | `pipeline._analyse` (examples in the prompt), `pipeline._from_memory`, `verify.py` (ADR 0005) | Done |
+| L5 | LoRA fine-tuning on verified answers (distillation) | Fine-tuning, LoRA/QLoRA, adapters, GGUF conversion | `export-training-data` (`training.py`), `scripts/train/` (mlx-lm, Unsloth, `gate.py`) | Done; needs a few hundred verified incidents |
 | L6 | Measure the loop | Eval discipline, cost and latency | `stats.py` cloud usage rate and accuracy per model; `cloud.min_local_confidence` | Partly done |
 
 ### L2: the right model on the right hardware

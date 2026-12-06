@@ -49,10 +49,10 @@ We do not write new collectors or our own agent for what these already cover.
 |---|---|---|---|
 | **E1** | **Engine core** (this release) | LLM basics, structured output, eval | `SignalProvider` and `Investigator` interfaces, escalation rule with data residency check, JSON schema output, contribution/harm eval, ADR |
 | E2 | k8sgpt signal provider | k8sgpt analyzers, MCP | `k8sgpt analyze -o json` → `Signal`; fixtures with recorded k8sgpt output; rules vs rules+k8sgpt eval |
-| E3 | HolmesGPT escalation | Agent loops, tool use, LiteLLM | HolmesGPT HTTP adapter, read-only RBAC, answer mapped to our schema, three-engine comparison table |
+| E3 | HolmesGPT escalation (adapter done, docs/holmesgpt.md) | Agent loops, tool use, LiteLLM | HolmesGPT HTTP adapter, read-only RBAC, answer mapped to our schema, three-engine comparison table |
 | E4 | Security and observability | OWASP LLM Top 10, OTel GenAI | Prompt injection fixtures, log text marked as data, Langfuse/OTel traces per engine |
-| E5 | Packaging (started: Dockerfile + `deploy/incluster`, ADR 0003) | vLLM, llama.cpp, quantization, GPU on K8s | One Helm chart (copilot + k8sgpt + HolmesGPT + llama.cpp/vLLM), offline images, model × hardware benchmark |
-| E6 | Noise and pilot | Anomaly detection, alert correlation | Alert grouping before analysis, POC kit (together with README weeks 3b and 4) |
+| E5 | Packaging (Helm chart with Ollama and pgvector done, ADR 0006) | vLLM, llama.cpp, quantization, GPU on K8s | One Helm chart (copilot + k8sgpt + HolmesGPT + llama.cpp/vLLM), offline images, model × hardware benchmark |
+| E6 | Noise and pilot (alert grouping done, ADR 0005) | Anomaly detection, alert correlation | Alert grouping before analysis, POC kit (together with README weeks 3b and 4) |
 
 ### E1: Engine core
 
@@ -93,11 +93,12 @@ We do not write new collectors or our own agent for what these already cover.
 - [x] L0-L1: rules, Drain3, prompt, context budget, JSON schema output
 - [x] L5 step 1: `export-training-data` / `make train-data`, operator-confirmed incidents → JSONL chat dataset
 - [ ] L2: three-model eval table, then Q4_K_M vs Q8_0 for the best one (merges with E1 and E5)
-- [ ] L3: local embeddings via Ollama (`bge-m3`), `sqlite-vec` in the lab, pgvector for production,
-      hybrid search over confirmed incidents and runbooks; feed `similar_incidents` and `past_success_rate`
-- [ ] L4: top-k similar confirmed incidents as few-shot examples in `build_messages`
-- [ ] L5 step 2: `scripts/train/` for mlx-lm (Mac) and Unsloth (GPU), train/valid split, GGUF + Ollama
-      Modelfile, adapter registered in `local_llms`, eval against the base model
+- [x] L3: embeddings (hashing or Ollama `bge-m3`), sqlite in the lab, pgvector for production; similar verified
+      incidents feed `similar_incidents` and `past_success_rate` (knowledge.py, vectors.py)
+- [x] L4: top-k similar verified incidents as few-shot examples in the prompt
+- [x] L4b: answer from memory without a model after verified successes; 24 h post-action verification (ADR 0005)
+- [x] L5 step 2: `scripts/train/` for mlx-lm (Mac) and Unsloth (GPU), train/valid split, GGUF + Ollama
+      Modelfile, eval gate against the base model (`gate.py`)
 - [ ] L6: cloud usage rate per month next to accuracy in the UI
 
 ## Learning path (tied to phases)

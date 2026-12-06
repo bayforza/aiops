@@ -4,8 +4,10 @@ This is the first step of the local-first learning loop (docs/local-first.md):
 
     incident -> answer (rules, local model or cloud) -> operator rating -> dataset -> LoRA -> better local model
 
-Only incidents whose latest root-cause rating is "correct" become training examples: the operator's
-confirmation is the label, not the model's own confidence. The prompt is rebuilt exactly as the pipeline
+Only confirmed incidents become training examples: the latest root-cause rating is "correct", or the fix
+passed post-action verification (verify.py: applied, problem gone for the whole window). A "wrong" or
+"partial" rating, or a failed verification, keeps an incident out. The label is the operator's or the
+verification's, never the model's own confidence. The prompt is rebuilt exactly as the pipeline
 sends it (render_context + build_messages), so the model is trained on the inputs it will see.
 
 Answers that came from a cloud model are left out unless include_cloud is set. Check the provider's terms
@@ -79,11 +81,12 @@ def export_dataset(store: Store, runbooks: RunbookStore, out_dir: str | Path, *,
             (out / "manifest.jsonl").open("w", encoding="utf-8") as manifest:
         for inc in store.incidents(limit=100_000):
             vote = votes.get(inc.id, {}).get("root_cause")
-            if vote is None:
-                report.skipped["not rated"] += 1
+            verified = (inc.verification or {}).get("status")
+            if verified == "failed" or vote in ("wrong", "partial"):
+                report.skipped[f"rated {vote}" if vote in ("wrong", "partial") else "fix failed verification"] += 1
                 continue
-            if vote != "correct":
-                report.skipped[f"rated {vote}"] += 1
+            if vote != "correct" and verified != "worked":
+                report.skipped["not rated"] += 1
                 continue
             if inc.analysis.category == Category.UNKNOWN or not inc.analysis.root_cause:
                 report.skipped["no answer to learn from"] += 1
@@ -98,6 +101,7 @@ def export_dataset(store: Store, runbooks: RunbookStore, out_dir: str | Path, *,
                 "category": inc.analysis.category.value,
                 "runbook_id": inc.analysis.runbook_id,
                 "label_source": source,
+                "label": "verified" if verified == "worked" else "rated",
                 "answered_by": inc.analysis.answered_by.get("model", ""),
             }, ensure_ascii=False) + "\n")
             report.written += 1
