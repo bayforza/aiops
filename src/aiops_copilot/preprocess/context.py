@@ -15,7 +15,9 @@ def render_context(alert: Alert, target: Target, ctx: IncidentContext, signals: 
     sections: list[tuple[str, list[str]]] = [
         ("Alert", [
             f"name={alert.name} severity={alert.labels.get('severity', '?')}",
-            f"namespace={target.namespace} workload={target.workload} pod={target.pod}",
+            f"namespace={target.namespace} workload={target.workload} pod={target.pod}"
+            + (f" host={target.host}" if target.host else "") + (f" vm={target.vm}" if target.vm else "")
+            + (f" database={target.database}" if target.database else ""),
             f"summary={alert.annotations.get('summary') or alert.annotations.get('description', '')}"[:400],
         ]),
         ("Detected signals", [f"- [{s.kind} w={s.weight}] {s.detail}" for s in signals]),
@@ -24,6 +26,15 @@ def render_context(alert: Alert, target: Target, ctx: IncidentContext, signals: 
             f"waiting={c.waiting_reason} last_terminated={c.last_terminated_reason} "
             f"exit={c.last_exit_code} mem_limit={c.memory_limit}"
             for c in ctx.containers
+        ]),
+        ("Infrastructure, database and network findings", [
+            f"- [{f.source}] {f.kind}: {f.detail}" for f in ctx.findings
+        ]),
+        ("Traces (error spans)", [
+            f"- [{t.source}] {t.service} {t.operation}: {t.error_spans}/{t.total} with errors"
+            + (f", fails in {t.downstream}" if t.downstream else "") + (f", p95 {t.p95_ms:.0f} ms" if t.p95_ms else "")
+            + (f": {t.sample}" if t.sample else "")
+            for t in ctx.traces
         ]),
         ("Recent changes", [f"- {c.at.isoformat() if c.at else '?'} {c.description}" for c in ctx.changes]),
         ("Kubernetes events", [f"- {e}" for e in ctx.events[-15:]]),

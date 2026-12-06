@@ -16,7 +16,8 @@ import httpx
 from .models import Category
 from .runbooks import Runbook
 
-SYSTEM_PROMPT = """You are an SRE assistant doing root cause analysis for a Kubernetes incident.
+SYSTEM_PROMPT = """You are an SRE assistant doing root cause analysis for an incident in Kubernetes,
+the virtualisation layer, databases, the network or the applications on top.
 Rules:
 - Use ONLY the evidence given. Never invent metrics, logs or events.
 - "Detected signals" come from deterministic rules and are reliable facts.

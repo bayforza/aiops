@@ -155,7 +155,7 @@ class ContextConfig(BaseModel):
 
 # Third-party engines that exist today (docs/adr/0001-hybrid-engines.md). The roadmap adds to these.
 SIGNAL_PROVIDERS = {"rules"}  # next: "k8sgpt"
-INVESTIGATORS: set[str] = set()  # next: "holmesgpt"
+INVESTIGATORS: set[str] = {"holmesgpt"}
 
 
 class SignalsConfig(BaseModel):
@@ -170,12 +170,26 @@ class SignalsConfig(BaseModel):
         return v
 
 
+class HolmesGPTConfig(BaseModel):
+    """A HolmesGPT server (docs/holmesgpt.md). It runs its own read-only tool calls; we keep the decision."""
+
+    url: str = "http://holmes-holmes.aiops.svc:80"
+    api_key_env: str | None = "AIOPS_HOLMES_API_KEY"
+    # Names from HolmesGPT's modelList. The local model is tried first.
+    model: str = "local"
+    # Optional second HolmesGPT model outside the organisation (e.g. Claude). Used only when cloud.enabled,
+    # the incident is not local-only, and the local investigation stayed uncertain.
+    cloud_model: str | None = None
+    timeout_s: float = 300.0
+
+
 class InvestigationConfig(BaseModel):
     """Deep investigation (escalation) after the local models and the optional cloud second opinion."""
 
-    escalation: str | None = None  # e.g. "holmesgpt"
+    escalation: str | None = None  # "holmesgpt"
     # Escalate only when min(confidence, evidence score) is below this and no strong rule decided the case.
     escalate_below: float = 0.6
+    holmesgpt: HolmesGPTConfig = Field(default_factory=HolmesGPTConfig)
 
     @field_validator("escalation")
     @classmethod
@@ -187,6 +201,207 @@ class InvestigationConfig(BaseModel):
 
 class NotifyConfig(BaseModel):
     webhook_url: str | None = None
+
+
+# --- Sources beyond Kubernetes, Prometheus and Loki (docs/sources.md). All read-only, all off by default. ---
+
+
+class VMwareConfig(BaseModel):
+    """vCenter REST API (vSphere Automation API, vCenter 7.0U2+). Use a read-only vCenter role."""
+
+    enabled: bool = False
+    url: str = "https://vcenter.example.local"
+    username: str | None = None
+    password_env: str = "AIOPS_VMWARE_PASSWORD"
+    ca_file: str | None = None
+    verify_tls: bool = True
+    # A datastore above this used fraction becomes a disk_full finding.
+    datastore_used_threshold: float = 0.9
+
+
+class NutanixConfig(BaseModel):
+    """Prism Central v3 API (VMs, hosts) and Prism Element v2 alerts. Use a viewer account."""
+
+    enabled: bool = False
+    url: str = "https://prism.example.local:9440"
+    username: str | None = None
+    password_env: str = "AIOPS_NUTANIX_PASSWORD"
+    ca_file: str | None = None
+    verify_tls: bool = True
+
+
+class DatabaseTarget(BaseModel):
+    """One database the copilot may inspect with read-only catalog queries (no table data is read)."""
+
+    name: str  # matched against the alert's database / datname / db label, or the workload name
+    engine: Literal["postgresql", "mysql"] = "postgresql"
+    # DSN without the password, e.g. "host=pg.db port=5432 dbname=postgres user=aiops_ro".
+    dsn: str
+    password_env: str | None = None
+    workloads: list[str] = Field(default_factory=list)  # applications that depend on this database
+
+
+class DatabaseConfig(BaseModel):
+    enabled: bool = False
+    targets: list[DatabaseTarget] = Field(default_factory=list)
+    long_query_seconds: int = 60
+    connection_usage_threshold: float = 0.85
+    replication_lag_seconds: int = 30
+
+
+class NetworkConfig(BaseModel):
+    """Network checks from Prometheus metrics (node_exporter, blackbox_exporter, CoreDNS, cilium/calico)."""
+
+    enabled: bool = False
+    error_rate_threshold: float = 1.0  # interface errors+drops per second on the target's node
+    retransmit_ratio_threshold: float = 0.02  # TCP retransmitted / sent segments
+    dns_servfail_ratio_threshold: float = 0.05
+
+
+class LogSearchConfig(BaseModel):
+    """Elasticsearch, OpenSearch or Graylog as a log source, next to or instead of Loki."""
+
+    enabled: bool = False
+    kind: Literal["elasticsearch", "opensearch", "graylog"] = "elasticsearch"
+    url: str = "http://localhost:9200"
+    auth: HttpAuth = Field(default_factory=HttpAuth)
+    index: str = "logs-*"  # Elasticsearch/OpenSearch index pattern; Graylog: stream id (empty = all)
+    time_field: str = "@timestamp"
+    message_field: str = "message"
+    # Field names for the alert's target, tried in order; values come from the alert.
+    namespace_fields: list[str] = Field(default_factory=lambda: ["kubernetes.namespace_name",
+                                                                 "kubernetes.namespace", "namespace"])
+    workload_fields: list[str] = Field(default_factory=lambda: ["kubernetes.labels.app",
+                                                                "kubernetes.pod_name", "service.name", "app"])
+    host_fields: list[str] = Field(default_factory=lambda: ["host.name", "hostname", "source"])
+    max_lines: int = 500
+
+
+class TracingConfig(BaseModel):
+    """Grafana Tempo or Jaeger: error traces of the alert's service in the analysis window."""
+
+    enabled: bool = False
+    kind: Literal["tempo", "jaeger"] = "tempo"
+    url: str = "http://localhost:3200"
+    auth: HttpAuth = Field(default_factory=HttpAuth)
+    limit: int = 20
+
+
+class GitRepo(BaseModel):
+    """A remote repository whose recent commits are shown as changes (application or infrastructure code)."""
+
+    kind: Literal["github", "gitlab"] = "github"
+    repo: str  # owner/name (GitHub) or group/project (GitLab)
+    url: str | None = None  # API base for GitHub Enterprise / self-hosted GitLab
+    token_env: str | None = None
+    workloads: list[str] = Field(default_factory=list)  # empty = shown for every incident
+    branch: str | None = None
+
+
+class GitSourcesConfig(BaseModel):
+    repos: list[GitRepo] = Field(default_factory=list)
+
+
+# --- Noise reduction, learning and verification (docs/adr/0005-learn-from-verified-fixes.md). ---
+
+
+class CorrelationConfig(BaseModel):
+    """Alert grouping: alerts about the same problem in a short window become one incident, analysed once."""
+
+    enabled: bool = True
+    window_minutes: int = 15
+    # Label sets tried in order; the first one fully present in an alert is its group key. "workload" is
+    # derived from the pod name when the alert has no deployment label.
+    group_by: list[list[str]] = Field(default_factory=lambda: [
+        ["namespace", "workload"], ["vm"], ["host"], ["service"], ["instance"], ["namespace", "alertname"]])
+    # Alerts sharing one of these labels with an open group join it (e.g. every pod on a failing node).
+    topology_labels: list[str] = Field(default_factory=lambda: ["node", "host", "esxi_host", "datastore"])
+    # More than this many new groups in the window that share a topology label: one storm incident.
+    storm_threshold: int = 10
+
+
+class EmbeddingConfig(BaseModel):
+    """Embeddings for similar-incident search. "hashing" needs no model; "openai" is any OpenAI-compatible
+    /v1/embeddings endpoint, e.g. Ollama with bge-m3 or nomic-embed-text."""
+
+    provider: Literal["hashing", "openai"] = "hashing"
+    base_url: str = "http://localhost:11434/v1"
+    model: str = "bge-m3"
+    api_key: str = "local"
+    dimensions: int = 384  # used by the hashing embedder and for the pgvector column
+    timeout_s: float = 30.0
+
+
+class KnowledgeConfig(BaseModel):
+    """Learned resolutions and RAG over verified incidents."""
+
+    enabled: bool = True
+    # sqlite: vectors next to the incidents (single pod). pgvector: PostgreSQL with the vector extension.
+    backend: Literal["sqlite", "pgvector"] = "sqlite"
+    postgres_dsn_env: str = "AIOPS_POSTGRES_DSN"
+    embedding: EmbeddingConfig = Field(default_factory=EmbeddingConfig)
+    # Answer from memory, without any model, after this many verified successes and at this success rate.
+    min_verified: int = 2
+    min_success_rate: float = 0.8
+    # A similar (not identical) verified incident is reused from memory above this cosine similarity.
+    reuse_similarity: float = 0.95
+    # Similar incidents given to the model as examples.
+    few_shot: int = 3
+    min_similarity: float = 0.6
+    # An operator's "correct" root-cause rating counts as a success, like a verified fix.
+    learn_from_ratings: bool = True
+
+
+class VerificationConfig(BaseModel):
+    """After a fix is applied, watch for this long; no recurrence and the alert resolved = "worked"."""
+
+    enabled: bool = True
+    window_hours: float = 24.0
+    check_interval_s: float = 300.0
+    # The original alert must be resolved by the end of the window.
+    require_resolved: bool = True
+    # Start the window automatically when the copilot's GitHub pull request is merged.
+    detect_merged_prs: bool = True
+
+
+class LocalUser(BaseModel):
+    username: str
+    # aiops-copilot hash-password prints this; never the clear-text password.
+    password_hash: str
+    role: Literal["viewer", "operator", "admin"] = "operator"
+
+
+class LDAPConfig(BaseModel):
+    """LDAP or Active Directory login. Users bind with their own password; groups map to roles."""
+
+    enabled: bool = False
+    url: str = "ldaps://dc01.example.local:636"
+    start_tls: bool = False
+    ca_file: str | None = None
+    # Service account used to find the user's DN; leave empty to bind directly with user_dn_template.
+    bind_dn: str | None = None
+    bind_password_env: str = "AIOPS_LDAP_BIND_PASSWORD"
+    user_base_dn: str = "DC=example,DC=local"
+    # Active Directory: (sAMAccountName={username}); OpenLDAP: (uid={username}).
+    user_filter: str = "(sAMAccountName={username})"
+    user_dn_template: str | None = None  # e.g. "{username}@example.local" for AD UPN binds
+    group_attribute: str = "memberOf"
+    # Group DN (or CN) -> role. A user in none of these groups cannot log in unless default_role is set.
+    group_roles: dict[str, Literal["viewer", "operator", "admin"]] = Field(default_factory=dict)
+    default_role: Literal["viewer", "operator", "admin"] | None = None
+
+
+class AuthConfig(BaseModel):
+    """Login for the UI and API. Off in the lab by default; required on a live environment."""
+
+    enabled: bool = False
+    session_secret_env: str = "AIOPS_SESSION_SECRET"
+    session_hours: float = 8.0
+    users: list[LocalUser] = Field(default_factory=list)
+    ldap: LDAPConfig = Field(default_factory=LDAPConfig)
+    # Bearer token Alertmanager sends to /webhook/alertmanager (http_config.authorization). Unset = open.
+    webhook_token_env: str | None = None
+    secure_cookies: bool = True  # set false only for plain-http lab access
 
 
 class Settings(BaseModel):
@@ -206,6 +421,17 @@ class Settings(BaseModel):
     notify: NotifyConfig = Field(default_factory=NotifyConfig)
     signals: SignalsConfig = Field(default_factory=SignalsConfig)
     investigation: InvestigationConfig = Field(default_factory=InvestigationConfig)
+    vmware: VMwareConfig = Field(default_factory=VMwareConfig)
+    nutanix: NutanixConfig = Field(default_factory=NutanixConfig)
+    database: DatabaseConfig = Field(default_factory=DatabaseConfig)
+    network: NetworkConfig = Field(default_factory=NetworkConfig)
+    log_search: LogSearchConfig = Field(default_factory=LogSearchConfig)
+    tracing: TracingConfig = Field(default_factory=TracingConfig)
+    git: GitSourcesConfig = Field(default_factory=GitSourcesConfig)
+    correlation: CorrelationConfig = Field(default_factory=CorrelationConfig)
+    knowledge: KnowledgeConfig = Field(default_factory=KnowledgeConfig)
+    verification: VerificationConfig = Field(default_factory=VerificationConfig)
+    auth: AuthConfig = Field(default_factory=AuthConfig)
     runbooks_dir: str = "runbooks"
     output_dir: str = "out"
     audit_path: str = "out/audit.jsonl"

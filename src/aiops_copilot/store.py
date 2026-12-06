@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -44,6 +45,20 @@ CREATE TABLE IF NOT EXISTS feedback (
     comment TEXT
 );
 CREATE INDEX IF NOT EXISTS feedback_incident ON feedback (incident_id);
+CREATE TABLE IF NOT EXISTS alert_groups (
+    id TEXT PRIMARY KEY,
+    key TEXT NOT NULL,
+    last_seen TEXT NOT NULL,
+    incident_id TEXT,
+    body TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS alert_groups_seen ON alert_groups (last_seen);
+CREATE TABLE IF NOT EXISTS knowledge (
+    signature TEXT PRIMARY KEY,
+    updated_at TEXT NOT NULL,
+    body TEXT NOT NULL,
+    embedding TEXT
+);
 """
 
 
@@ -108,6 +123,40 @@ class Store:
         rows = self._exec("SELECT * FROM alerts ORDER BY id DESC LIMIT ?", (limit,))
         return [{**dict(r), "labels": json.loads(r["labels"]), "annotations": json.loads(r["annotations"])}
                 for r in rows]
+
+    # alert groups (correlate.py)
+    def save_group(self, group: Any) -> None:
+        self._exec("INSERT OR REPLACE INTO alert_groups (id, key, last_seen, incident_id, body) VALUES (?, ?, ?, ?, ?)",
+                   (group.id, group.key, group.last_seen.isoformat(), group.incident_id, json.dumps(group.to_dict())))
+
+    def groups(self, active_since: datetime | None = None, limit: int = 2000) -> list[Any]:
+        from .correlate import Group
+
+        if active_since is not None:
+            rows = self._exec("SELECT body FROM alert_groups WHERE last_seen >= ? ORDER BY last_seen DESC LIMIT ?",
+                              (active_since.isoformat(), limit))
+        else:
+            rows = self._exec("SELECT body FROM alert_groups ORDER BY last_seen DESC LIMIT ?", (limit,))
+        return [Group.from_dict(json.loads(r["body"])) for r in rows]
+
+    def group_for_incident(self, incident_id: str) -> Any | None:
+        from .correlate import Group
+
+        rows = self._exec("SELECT body FROM alert_groups WHERE incident_id = ?", (incident_id,))
+        return Group.from_dict(json.loads(rows[0]["body"])) if rows else None
+
+    # knowledge (knowledge.py, sqlite backend)
+    def save_knowledge(self, signature: str, body: dict[str, Any], embedding: list[float] | None) -> None:
+        self._exec("INSERT OR REPLACE INTO knowledge (signature, updated_at, body, embedding) VALUES (?, ?, ?, ?)",
+                   (signature, utcnow().isoformat(), json.dumps(body), json.dumps(embedding) if embedding else None))
+
+    def knowledge(self, signature: str | None = None) -> list[dict[str, Any]]:
+        if signature:
+            rows = self._exec("SELECT * FROM knowledge WHERE signature = ?", (signature,))
+        else:
+            rows = self._exec("SELECT * FROM knowledge ORDER BY updated_at DESC")
+        return [{"signature": r["signature"], "updated_at": r["updated_at"], **json.loads(r["body"]),
+                 "embedding": json.loads(r["embedding"]) if r["embedding"] else None} for r in rows]
 
     # feedback
     def add_feedback(self, incident_id: str, root_cause: str | None, fix: str | None, comment: str = "",

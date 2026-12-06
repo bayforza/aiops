@@ -17,6 +17,7 @@ from .collectors import Collector, Window
 from .collectors.base import workload_from_pod
 from .confidence import assess
 from .config import Settings
+from .knowledge import KnowledgeBase, Lookup, few_shot_text, signature
 from .llm import LLMClient, answer_schema, build_messages
 from .models import (
     Alert,
@@ -46,7 +47,13 @@ def target_from_alert(alert: Alert) -> Target:
     lb = alert.labels
     pod = lb.get("pod")
     workload = lb.get("deployment") or lb.get("workload") or workload_from_pod(pod)
-    return Target(namespace=lb.get("namespace"), pod=pod, container=lb.get("container"), workload=workload)
+    instance = lb.get("instance", "")
+    host = (lb.get("host") or lb.get("hostname") or lb.get("node") or lb.get("esxi_host")
+            or (instance.rsplit(":", 1)[0] if instance and not pod else None))
+    return Target(namespace=lb.get("namespace"), pod=pod, container=lb.get("container"), workload=workload,
+                  host=host or None, vm=lb.get("vm") or lb.get("vm_name") or None,
+                  service=lb.get("service") or lb.get("service_name") or lb.get("job") or workload,
+                  database=lb.get("database") or lb.get("datname") or lb.get("db") or None)
 
 
 def incident_id(alert: Alert) -> str:
@@ -125,13 +132,24 @@ class Pipeline:
                  llm: LLMClient | None = None, actor: GitOpsActor | None = None,
                  notifier: Notifier | None = None, audit: AuditLog | None = None,
                  cloud_llm: LLMClient | None = None, llms: list | None = None, *,
-                 signal_providers: list[SignalProvider] | None = None, escalation: Investigator | None = None):
+                 signal_providers: list[SignalProvider] | None = None,
+                 escalation: Investigator | list[Investigator] | None = None,
+                 knowledge: KnowledgeBase | None = None):
         self.s = settings
         self.collectors = collectors
         self.runbooks = runbooks
         self.signal_providers = signal_providers or [RuleSignalProvider(settings.context.window_minutes)]
-        # Deep investigation engine (e.g. HolmesGPT), used only when everything before it stays uncertain.
-        self.escalation = escalation
+        # Deep investigation engines (e.g. HolmesGPT with a local model, then with Claude), tried in order and
+        # only while the incident stays uncertain.
+        if escalation is None:
+            self.escalations: list[Investigator] = []
+        elif isinstance(escalation, list):
+            self.escalations = escalation
+        else:
+            self.escalations = [escalation]
+        self.escalation = self.escalations[0] if self.escalations else None
+        # Learned resolutions and similar-incident search (knowledge.py).
+        self.knowledge = knowledge
         # Local models in the order they are tried; the next one is used only if the previous one fails.
         self.llms = list(llms) if llms is not None else ([llm] if llm is not None else [])
         self.llm = self.llms[0] if self.llms else None
@@ -187,8 +205,67 @@ class Pipeline:
         candidates = self.runbooks.match(incident.signals, alert)
         context_text = render_context(alert, target, incident.context, incident.signals,
                                       self.s.context.budget_chars)
+        incident.signature = signature(incident)
+        lookup = await self._lookup(incident)
+        hit = lookup.hit
+        if hit is not None and strong_rule(det) and det.category.value != hit.get("category"):
+            self._audit("memory_ignored", incident, signature=hit.get("signature"),
+                        reason=f"strong rule says {det.category.value}")
+            hit = None
+        if hit is not None:
+            result = self._from_memory(incident, det, hit, lookup.similarity)
+        else:
+            result = await self._analyse(incident, det, candidates, context_text, lookup)
+        runbook = self.runbooks.get(result.runbook_id)
+        if runbook is None or runbook.category != result.category:
+            runbook = self.runbooks.for_category(result.category)
+        result.runbook_id = runbook.id if runbook else None
+        result.remediation = build_remediation(result, runbook, incident.signals)
+        incident.analysis = result
+        self._audit("analysis_done", incident, category=result.category.value, confidence=result.confidence,
+                    source=result.source, runbook=result.runbook_id)
+
+        ta = time.perf_counter()
+        await self._act(incident)
+        incident.timings_ms["act"] = int((time.perf_counter() - ta) * 1000)
+        incident.timings_ms["total"] = int((time.perf_counter() - t0) * 1000)
+        self._save(incident)
+        return incident
+
+    async def _lookup(self, incident: Incident) -> Lookup:
+        if self.knowledge is None:
+            return Lookup()
+        t = time.perf_counter()
+        try:
+            found = await self.knowledge.lookup(incident)
+        except Exception as exc:  # noqa: BLE001 - memory is an optimisation, never a reason to fail
+            incident.context.errors.append(f"knowledge: {exc}")
+            found = Lookup()
+        incident.timings_ms["memory"] = int((time.perf_counter() - t) * 1000)
+        return found
+
+    def _from_memory(self, incident: Incident, det: RCAResult, hit: dict, similarity: float) -> RCAResult:
+        """A verified resolution answers the incident: no local model, no cloud, no deep investigation."""
+        result = self.knowledge.result_from(hit, similarity)
+        ev = assess(result.category, incident.signals, det, None)
+        result.evidence_score, result.confidence_reasons = ev.score, ev.reasons
+        result.confidence_reasons.append(f"verified {result.memory['worked']}x before "
+                                         f"({result.memory['success_rate']:.0%} success)")
+        result.route, result.route_reason = "local", "answered from verified memory"
+        self._audit("memory_hit", incident, signature=hit.get("signature"), similarity=round(similarity, 3),
+                    category=result.category.value, worked=result.memory["worked"])
+        return result
+
+    async def _analyse(self, incident: Incident, det: RCAResult, candidates: list[Runbook], context_text: str,
+                       lookup: Lookup) -> RCAResult:
+        """Rules, then the local models (with similar verified incidents as examples), the optional cloud
+        second opinion and the deep investigation engines."""
+        alert, target = incident.alert, incident.target
+        reference = alert.startsAt or utcnow()
+        examples = few_shot_text(lookup.similar)
+        prompt_context = f"{context_text}\n\n{examples}" if examples else context_text
         llm_answer, answered = None, None
-        messages = build_messages(context_text, candidates, self.s.llm.language) if self.llms else []
+        messages = build_messages(prompt_context, candidates, self.s.llm.language) if self.llms else []
         schema = answer_schema(candidates)
         t_llm = time.perf_counter()
         for client in self.llms:
@@ -209,27 +286,14 @@ class Pipeline:
         result = merge_results(det, llm_answer, candidates)
         if answered is not None and "llm" in result.source:
             result.answered_by = {"name": answered.name, "model": answered.model, "kind": "local"}
+        result.similar = lookup.similar
         result = await self._verify_and_route(incident, det, llm_answer, result, candidates, context_text)
-        if self.escalation is not None:
+        for engine in self.escalations:
             req = InvestigationRequest(alert=alert, target=target, context=incident.context,
                                        signals=incident.signals, candidates=candidates,
-                                       context_text=context_text, reference=reference)
-            result = await self._escalate(incident, det, llm_answer, result, candidates, req)
-        runbook = self.runbooks.get(result.runbook_id)
-        if runbook is None or runbook.category != result.category:
-            runbook = self.runbooks.for_category(result.category)
-        result.runbook_id = runbook.id if runbook else None
-        result.remediation = build_remediation(result, runbook, incident.signals)
-        incident.analysis = result
-        self._audit("analysis_done", incident, category=result.category.value, confidence=result.confidence,
-                    source=result.source, runbook=result.runbook_id)
-
-        ta = time.perf_counter()
-        await self._act(incident)
-        incident.timings_ms["act"] = int((time.perf_counter() - ta) * 1000)
-        incident.timings_ms["total"] = int((time.perf_counter() - t0) * 1000)
-        self._save(incident)
-        return incident
+                                       context_text=prompt_context, reference=reference)
+            result = await self._escalate(incident, det, llm_answer, result, candidates, req, engine)
+        return result
 
     async def _verify_and_route(self, incident: Incident, det: RCAResult, llm_answer: dict | None,
                                 result: RCAResult, candidates: list[Runbook], context_text: str) -> RCAResult:
@@ -310,17 +374,20 @@ class Pipeline:
         return merge_signals(list(await asyncio.gather(*(one(p) for p in self.signal_providers))))
 
     async def _escalate(self, incident: Incident, det: RCAResult, llm_answer: dict | None, result: RCAResult,
-                        candidates: list[Runbook], req: InvestigationRequest) -> RCAResult:
+                        candidates: list[Runbook], req: InvestigationRequest,
+                        engine: Investigator | None = None) -> RCAResult:
         """Ask the deep investigation engine when the case is still uncertain; keep its answer only if the
         evidence supports it better. It never overrides a strong rule and never sees local-only data
         when it runs outside the organisation."""
-        engine = self.escalation
+        engine = engine or self.escalation
         threshold = self.s.investigation.escalate_below
         current = min(result.confidence, result.evidence_score if result.evidence_score is not None else 1.0)
         if strong_rule(det) or current >= threshold:
             return result
         if engine.kind == "cloud":
             reason = local_only_reason(self.s.cloud, incident.alert, incident.target)
+            if not reason and not self.s.cloud.enabled:
+                reason = "cloud.enabled is false"
             if reason:
                 result.notes.append(f"Deep investigation with {engine.name} skipped: {reason}.")
                 self._audit("escalation_skipped", incident, engine=engine.name, reason=reason)
