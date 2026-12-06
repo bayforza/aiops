@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AIOps Copilot Academy: how an alert becomes a verified fix</title>
+<meta name="description" content="Animated, step-by-step walkthrough of the open-source AIOps Copilot: alert grouping, evidence collection, memory, local LLM, HolmesGPT, optional anonymised cloud, GitOps proposals and 24-hour fix verification.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <button class="icon-btn" id="menuBtn" aria-label="Lessons">☰</button>
+  <a class="brand" href="#overview-1"><span class="logo">◎</span> AIOps Copilot <b>Academy</b></a>
+  <button class="search-hint" id="searchBtn"><span>Search lessons</span><kbd>Ctrl K</kbd></button>
+  <div class="controls">
+    <button class="btn" id="replayBtn" title="Replay lesson (R)">↺ Replay</button>
+    <button class="btn" id="playBtn" title="Pause / play (Space)">❚❚ Pause</button>
+    <select id="speedSel" class="btn" title="Speed">
+      <option value="1.6">Slow</option>
+      <option value="1" selected>Normal</option>
+      <option value="0.6">Fast</option>
+    </select>
+  </div>
+  <a class="gh" href="https://github.com/bayforza/aiops" title="Source on GitHub">GitHub ↗</a>
+</header>
+
+<div class="layout">
+  <nav class="side" id="side" aria-label="Lessons"></nav>
+
+  <main class="main">
+    <section class="lesson-head">
+      <div class="chapter" id="chapter"></div>
+      <h1 id="title"></h1>
+      <p class="lead" id="lead"></p>
+      <details class="learn" id="learnBox" open>
+        <summary>You will learn</summary>
+        <ul id="learn"></ul>
+      </details>
+    </section>
+
+    <section class="stage-wrap">
+      <div class="kpis" id="kpis"></div>
+      <svg id="stage" viewBox="0 0 1280 700" role="img" aria-label="Live topology"></svg>
+      <div class="legend">
+        <span><i style="background:var(--c-alert)"></i>alert</span>
+        <span><i style="background:var(--c-data)"></i>evidence</span>
+        <span><i style="background:var(--c-ai)"></i>model call</span>
+        <span><i style="background:var(--c-mem)"></i>memory</span>
+        <span><i style="background:var(--c-ok)"></i>fix / success</span>
+        <span><i style="background:var(--c-bad)"></i>failure</span>
+        <span><i style="background:var(--c-cloud)"></i>leaves the org (masked)</span>
+      </div>
+    </section>
+
+    <section class="narration">
+      <div class="step-card">
+        <div class="step-top">
+          <span class="step-no" id="stepNo"></span>
+          <div class="dots" id="dots"></div>
+        </div>
+        <h2 id="stepTitle"></h2>
+        <div class="step-text" id="stepText"></div>
+        <div class="progress"><div id="bar"></div></div>
+        <div class="nav">
+          <button class="btn" id="prevBtn">← Back</button>
+          <span class="keys"><kbd>←</kbd><kbd>→</kbd> steps · <kbd>R</kbd> replay · <kbd>Space</kbd> pause</span>
+          <button class="btn primary" id="nextBtn">Next →</button>
+        </div>
+      </div>
+      <div class="side-cards">
+        <div class="data-card" id="dataCard">
+          <div class="card-title" id="cardTitle"></div>
+          <pre id="cardBody"></pre>
+        </div>
+        <div class="log-card">
+          <div class="card-title">Audit trail <span class="muted">(out/audit.jsonl)</span></div>
+          <ol id="log"></ol>
+        </div>
+      </div>
+    </section>
+
+    <footer class="foot">
+      Apache-2.0 · <a href="https://github.com/bayforza/aiops">bayforza/aiops</a> ·
+      Numbers in the scenarios are illustrative; thresholds and names match the code defaults.
+    </footer>
+  </main>
+</div>
+
+<div class="palette" id="palette" hidden>
+  <div class="palette-box">
+    <input id="searchInput" placeholder="Search lessons and steps…" autocomplete="off">
+    <ul id="results"></ul>
+  </div>
+</div>
+
+<script src="lessons.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

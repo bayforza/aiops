@@ -2,6 +2,9 @@
 
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
+**New here?** Watch the animated walkthrough: [AIOps Copilot Academy](https://bayforza.github.io/aiops/)
+(live topology, every pipeline stage and ten incident scenarios; source in [`site/`](site/)).
+
 A **read-only** incident copilot that runs inside your organisation, installed with one Helm chart into any
 Kubernetes cluster. It groups the alerts of one problem into one incident, gathers context from every layer
 (Kubernetes, Prometheus, Loki / Elasticsearch / OpenSearch / Graylog, Tempo / Jaeger, VMware, Nutanix,
