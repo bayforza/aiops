@@ -106,3 +106,26 @@ Open the repository in Claude Code on each machine. `CLAUDE.md` tells every sess
 it is on and what it must not do (no scenarios on the live cluster, no admin context for the copilot,
 `ops.yaml` and `.secrets/` never committed). Code changes are made and pushed from either machine; the
 other side pulls. Environment files other than `base.yaml`, `mac.yaml` and the examples stay local.
+
+## In-cluster on dc01-ops-rke2-vmw (monitoring nodes)
+
+Why: [ADR 0003](adr/0003-in-cluster.md). The same read-only ServiceAccount, running as a pod on
+mon-01/02/03 instead of the workstation.
+
+```powershell
+docker build -t <registry>/aiops/aiops-copilot:0.2.0 .
+docker push <registry>/aiops/aiops-copilot:0.2.0
+cp deploy/incluster/config.example.yaml deploy/incluster/config.yaml   # set URLs + cluster label (git-ignored)
+# set images[0].newName/newTag in deploy/incluster/kustomization.yaml
+kubectl --context dc01-ops-rke2-vmw apply -f deploy/ops/rbac-readonly.yaml   # once (already done by ops.ps1 rbac)
+kubectl --context dc01-ops-rke2-vmw apply -k deploy/incluster
+kubectl --context dc01-ops-rke2-vmw -n aiops-system rollout status deploy/aiops-copilot
+kubectl --context dc01-ops-rke2-vmw -n aiops-system port-forward svc/aiops-copilot 8080:8080   # UI
+```
+
+- The pod lands only on nodes labelled `workload=monitoring` and tolerates `dedicated=monitoring:NoSchedule`.
+- Data (incident DB, audit log, proposals) lives on the `aiops-copilot-data` PVC.
+- `prometheus.labels` keeps other clusters' series out of the evidence when Thanos holds several clusters.
+- `deploy/incluster/ingress.yaml` exists but is not enabled: the UI has no login yet.
+- A private registry needs an `imagePullSecrets` entry on the Deployment (or on the ServiceAccount).
+- Remove: `kubectl -n aiops-system delete -k deploy/incluster` (keeps the RBAC and the namespace).

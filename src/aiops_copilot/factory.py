@@ -23,11 +23,13 @@ def build_pipeline(s: Settings) -> Pipeline:
     collectors = []
     if s.kubernetes.enabled:
         try:
-            collectors.append(KubernetesCollector(kubeconfig=s.kubernetes.kubeconfig, context=s.kubernetes.context))
+            collectors.append(KubernetesCollector(kubeconfig=s.kubernetes.kubeconfig, context=s.kubernetes.context,
+                                                  in_cluster=s.kubernetes.in_cluster))
         except Exception as exc:  # noqa: BLE001
             log.warning("kubernetes collector disabled: %s", exc)
     if s.prometheus.enabled:
-        collectors.append(PrometheusCollector(s.prometheus.url, client=build_client(s.prometheus.auth)))
+        collectors.append(PrometheusCollector(s.prometheus.url, client=build_client(s.prometheus.auth),
+                                              labels=s.prometheus.labels))
     if s.loki.enabled:
         collectors.append(LokiCollector(s.loki.url, max_lines=s.context.max_log_lines,
                                        client=build_client(s.loki.auth)))

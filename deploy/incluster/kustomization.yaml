@@ -1,0 +1,27 @@
+# AIOps Copilot running inside the cluster, pinned to the monitoring nodes (docs/adr/0003-in-cluster.md).
+# Prerequisite: deploy/ops/rbac-readonly.yaml (namespace aiops-system + ServiceAccount aiops-copilot-ro).
+#   kubectl --context <admin> apply -f deploy/ops/rbac-readonly.yaml
+#   kubectl --context <admin> apply -k deploy/incluster
+# Before applying: cp config.example.yaml config.yaml (git-ignored), set the URLs and cluster label,
+# and set the image below.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: aiops-system
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: aiops-copilot
+    includeSelectors: false
+resources:
+  - pvc.yaml
+  - deployment.yaml
+  - service.yaml
+  - networkpolicy.yaml
+  # - ingress.yaml   # optional: exposes the UI; add authentication in front of it first
+configMapGenerator:
+  - name: aiops-copilot-config
+    files:
+      - config.yaml
+images:
+  - name: aiops-copilot
+    newName: registry.example.internal/aiops/aiops-copilot   # <- your registry
+    newTag: "0.2.0"

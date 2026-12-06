@@ -1,0 +1,16 @@
+# Only the API server port-forward and pods in aiops-system reach the copilot. Outbound is not
+# restricted (Alertmanager/Thanos ingress addresses and the API server differ per cluster).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: aiops-copilot
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: aiops-copilot
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {}
+      ports:
+        - port: 8080

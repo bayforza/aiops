@@ -1,0 +1,72 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: aiops-copilot
+  labels:
+    app.kubernetes.io/name: aiops-copilot
+spec:
+  replicas: 1                # SQLite store: exactly one writer
+  strategy:
+    type: Recreate           # the ReadWriteOnce volume moves with the pod
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: aiops-copilot
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: aiops-copilot
+    spec:
+      serviceAccountName: aiops-copilot-ro   # read-only, from deploy/ops/rbac-readonly.yaml
+      # Monitoring nodes only (mon-01/02/03): label workload=monitoring, taint dedicated=monitoring:NoSchedule.
+      nodeSelector:
+        workload: monitoring
+      tolerations:
+        - key: dedicated
+          operator: Equal
+          value: monitoring
+          effect: NoSchedule
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: copilot
+          image: aiops-copilot
+          args: ["serve"]
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: AIOPS_CONFIG
+              value: /etc/aiops/config.yaml
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            initialDelaySeconds: 20
+            periodSeconds: 30
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 1Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - {name: config, mountPath: /etc/aiops, readOnly: true}
+            - {name: data, mountPath: /data}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: config
+          configMap:
+            name: aiops-copilot-config
+        - name: data
+          persistentVolumeClaim:
+            claimName: aiops-copilot-data
+        - name: tmp
+          emptyDir: {}

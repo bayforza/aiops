@@ -9,13 +9,24 @@ from ..models import Alert, Change, ContainerState, IncidentContext, Target
 from .base import Window, workload_from_pod
 
 
-def _load_apis(kubeconfig: str | None, context: str | None) -> tuple[Any, Any]:
-    from kubernetes import client, config
+def load_kube(kubeconfig: str | None, context: str | None, in_cluster: bool = False) -> None:
+    """Load cluster credentials: the pod's ServiceAccount when in_cluster, otherwise the kubeconfig.
 
-    try:
+    No silent fallback from one to the other, so a workstation config can never pick up a pod identity
+    and a pod can never pick up a mounted admin kubeconfig.
+    """
+    from kubernetes import config
+
+    if in_cluster:
         config.load_incluster_config()
-    except config.ConfigException:
+    else:
         config.load_kube_config(config_file=kubeconfig, context=context)
+
+
+def _load_apis(kubeconfig: str | None, context: str | None, in_cluster: bool = False) -> tuple[Any, Any]:
+    from kubernetes import client
+
+    load_kube(kubeconfig, context, in_cluster)
     return client.CoreV1Api(), client.AppsV1Api()
 
 
@@ -30,9 +41,9 @@ class KubernetesCollector:
     name = "kubernetes"
 
     def __init__(self, core: Any = None, apps: Any = None, kubeconfig: str | None = None,
-                 context: str | None = None):
+                 context: str | None = None, in_cluster: bool = False):
         if core is None or apps is None:
-            core, apps = _load_apis(kubeconfig, context)
+            core, apps = _load_apis(kubeconfig, context, in_cluster)
         self.core, self.apps = core, apps
 
     async def collect(self, alert: Alert, target: Target, window: Window, ctx: IncidentContext) -> None:

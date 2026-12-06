@@ -1,0 +1,59 @@
+# Config of the in-cluster copilot (mounted at /etc/aiops/config.yaml). Self-contained: no `extends`.
+# Copy to deploy/incluster/config.yaml (git-ignored: internal hostnames stay out of the public repo).
+# Live guardrails apply: dry-run PRs, no cloud model, read-only ServiceAccount (docs/environments.md).
+environment:
+  name: dc01-ops-rke2-vmw
+  kind: live
+  allow_pull_requests: false
+  allow_cloud: false
+
+server:
+  host: 0.0.0.0          # inside the pod; reach the UI with port-forward or the optional ingress
+  port: 8080
+
+alert_source:
+  mode: poll             # reads the Alertmanager API; the Alertmanager configuration is not changed
+  alertmanager_url: https://alertmanager.example.internal
+  interval_s: 30
+  namespaces: []         # empty = every namespace
+  exclude_namespaces: [cattle-system, cattle-fleet-system, kube-system]
+  severities: [critical, warning]
+
+prometheus:
+  url: https://thanos.example.internal
+  # Thanos holds several clusters: keep only this cluster's series. Check the label with
+  #   count by (cluster) (up)
+  labels: {cluster: dc01-ops-rke2-vmw}
+
+loki:
+  enabled: false         # no Loki on this cluster yet
+
+kubernetes:
+  enabled: true
+  in_cluster: true       # the pod's ServiceAccount aiops-copilot-ro (get/list/watch only)
+
+llm:
+  enabled: false         # rules only to start; later an Ollama/llama.cpp service in the cluster
+  base_url: http://localhost:11434/v1
+  model: qwen2.5:3b-instruct
+  language: en
+  structured_output: json_schema
+
+cloud:
+  enabled: false
+
+gitops:
+  dry_run: true          # proposals are written to /data/proposals as patches, never pushed
+  repo_path: /data/gitops
+
+policy:
+  autonomy_level: 1
+  min_confidence: 0.6
+
+signals:
+  providers: [rules]
+
+runbooks_dir: /app/runbooks
+output_dir: /data/proposals
+audit_path: /data/audit.jsonl
+store_path: /data/aiops.db
