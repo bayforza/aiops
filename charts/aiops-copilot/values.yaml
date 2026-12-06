@@ -1,0 +1,178 @@
+# AIOps Copilot Helm chart. Everything runs inside the cluster: the copilot, and optionally Ollama (local LLM)
+# and PostgreSQL with pgvector (knowledge base). HolmesGPT is installed from its own chart, see
+# examples/holmes-values.yaml and docs/holmesgpt.md.
+
+image:
+  repository: ghcr.io/bayforza/aiops-copilot
+  tag: ""                 # defaults to the chart's appVersion
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# One replica while the store is SQLite (single writer). With knowledge.backend pgvector the incidents still
+# live in SQLite, so keep 1.
+replicaCount: 1
+
+# The copilot's config.yaml (see config.example.yaml in the repository). Secrets never go here: only the
+# names of environment variables, filled from `secrets` below. Paths under /data are on the volume.
+config:
+  environment:
+    name: my-cluster
+    kind: lab               # live: turns on the guardrails (dry-run PRs, no cloud unless allowed)
+  server:
+    host: 0.0.0.0
+    port: 8080
+  alert_source:
+    mode: webhook           # Alertmanager posts to http://<release>.<namespace>.svc:8080/webhook/alertmanager
+  kubernetes:
+    enabled: true
+    in_cluster: true
+  prometheus:
+    url: http://kps-kube-prometheus-stack-prometheus.monitoring.svc:9090
+  loki:
+    url: http://loki-gateway.monitoring.svc
+  llm:
+    # Points at the bundled Ollama when ollama.enabled; any OpenAI-compatible URL otherwise.
+    base_url: ""            # empty = the bundled Ollama service
+    model: qwen2.5:3b-instruct
+  knowledge:
+    enabled: true
+    backend: sqlite         # pgvector when postgres.enabled (set automatically)
+  correlation:
+    enabled: true
+    window_minutes: 15
+  verification:
+    enabled: true
+    window_hours: 24
+  auth:
+    enabled: true
+    secure_cookies: true
+    users: []               # [{username, password_hash (aiops-copilot hash-password), role}]
+    ldap:
+      enabled: false
+  gitops:
+    dry_run: true
+    repo_path: /data/gitops
+  policy:
+    autonomy_level: 0
+  output_dir: /data
+  audit_path: /data/audit.jsonl
+  store_path: /data/aiops.db
+
+# Secret environment variables (session key, LDAP bind password, API keys, DB passwords). Either name an
+# existing Secret, or let the chart create one from `secrets.values` (fine for a lab, not for production).
+secrets:
+  existingSecret: ""
+  values: {}
+  #  AIOPS_SESSION_SECRET: change-me-to-a-long-random-string
+  #  AIOPS_LDAP_BIND_PASSWORD: ...
+  #  AIOPS_WEBHOOK_TOKEN: ...
+  #  AIOPS_CLOUD_API_KEY: ...          # only with cloud.enabled
+  #  AIOPS_HOLMES_API_KEY: ...         # HolmesGPT's API key (its chart generates one)
+  #  AIOPS_VMWARE_PASSWORD / AIOPS_NUTANIX_PASSWORD / GITHUB_TOKEN ...
+
+# Clone the GitOps repository into /data/gitops at start so proposals can be rendered as diffs (dry run) or
+# PRs. Private repositories: put GIT_TOKEN in the secret and use an https URL.
+gitopsClone:
+  enabled: false
+  url: ""                 # e.g. https://github.com/bayforza/aiops.git
+  branch: main
+  image: alpine/git:2.47.1
+
+extraEnv: []
+extraVolumes: []          # e.g. an internal CA bundle
+extraVolumeMounts: []
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+# Read-only access to the cluster (get/list/watch on workloads, pods, events, nodes). No secrets, no exec.
+rbac:
+  create: true
+
+persistence:
+  enabled: true
+  size: 5Gi
+  storageClass: ""
+  accessModes: [ReadWriteOnce]
+
+service:
+  type: ClusterIP
+  port: 8080
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  host: aiops.example.local
+  tls: []                 # [{secretName: aiops-tls, hosts: [aiops.example.local]}]
+
+networkPolicy:
+  enabled: true
+  # Namespaces allowed to reach the copilot besides its own (Alertmanager's namespace for the webhook,
+  # the ingress controller's namespace for the UI).
+  allowNamespaces: [monitoring]
+
+resources:
+  requests: {cpu: 100m, memory: 256Mi}
+  limits: {memory: 1Gi}
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+podAnnotations: {}
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  seccompProfile: {type: RuntimeDefault}
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities: {drop: [ALL]}
+
+# --- Local LLM inside the cluster -------------------------------------------------------------------
+ollama:
+  enabled: true
+  image:
+    repository: ollama/ollama
+    tag: "0.13.0"
+  # Pulled once after install/upgrade by a Job. CPU-friendly defaults; add a GPU model when you have one.
+  models: [qwen2.5:3b-instruct]
+  # Embedding model for similar-incident search (knowledge.embedding.provider: openai).
+  embeddingModel: ""      # e.g. bge-m3
+  persistence:
+    enabled: true
+    size: 20Gi
+    storageClass: ""
+  resources:
+    requests: {cpu: "2", memory: 6Gi}
+    limits: {memory: 10Gi}
+  gpu:
+    enabled: false
+    count: 1              # nvidia.com/gpu (NVIDIA GPU Operator / device plugin)
+  nodeSelector: {}
+  tolerations: []
+  env:
+    OLLAMA_KEEP_ALIVE: "24h"
+    OLLAMA_NUM_PARALLEL: "1"
+
+# --- PostgreSQL + pgvector for the knowledge base ------------------------------------------------------
+postgres:
+  enabled: false
+  image:
+    repository: pgvector/pgvector
+    tag: pg16
+  database: aiops
+  username: aiops
+  # Password: from secrets (key POSTGRES_PASSWORD) or generated into <release>-postgres on first install.
+  existingSecret: ""
+  persistence:
+    size: 10Gi
+    storageClass: ""
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 1Gi}

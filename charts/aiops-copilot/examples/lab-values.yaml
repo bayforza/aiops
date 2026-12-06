@@ -1,0 +1,61 @@
+# The Mac lab: everything inside the kind cluster "aiops" (no copilot or Ollama process on the Mac itself).
+#   make lab-install        (builds the image, loads it into kind, installs this chart into namespace aiops)
+# Docker Desktop needs about 10 GB of memory for the monitoring stack plus a 3B model on CPU.
+
+image:
+  repository: aiops-copilot
+  tag: dev
+  pullPolicy: Never         # loaded with `kind load docker-image`
+
+config:
+  environment:
+    name: mac-kind
+    kind: lab
+  alert_source:
+    mode: webhook           # deploy/monitoring/kube-prometheus-values.yaml points Alertmanager at this service
+  prometheus:
+    url: http://kps-kube-prometheus-stack-prometheus.monitoring.svc:9090
+  loki:
+    url: http://loki-gateway.monitoring.svc
+  llm:
+    model: qwen2.5:3b-instruct
+    timeout_s: 300
+  gitops:
+    dry_run: true
+    repo_path: /data/gitops
+    manifests_dir: gitops/apps
+    github_repo: bayforza/aiops
+  policy:
+    autonomy_level: 1
+  auth:
+    enabled: true
+    secure_cookies: false   # plain http through port-forward in the lab
+    # users: set by `make lab-install` (admin, password from LAB_ADMIN_PASSWORD)
+  correlation:
+    window_minutes: 15
+  verification:
+    window_hours: 24
+
+gitopsClone:
+  enabled: true
+  url: https://github.com/bayforza/aiops.git
+  branch: main
+
+persistence:
+  size: 2Gi
+
+ollama:
+  enabled: true
+  models: [qwen2.5:3b-instruct]
+  embeddingModel: ""        # bge-m3 improves similar-incident search; ~1.2 GB more
+  persistence:
+    size: 10Gi
+  resources:
+    requests: {cpu: "1", memory: 3Gi}
+    limits: {memory: 6Gi}
+
+postgres:
+  enabled: false            # SQLite is enough in the lab; set true to try pgvector
+
+networkPolicy:
+  allowNamespaces: [monitoring]

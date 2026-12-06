@@ -86,6 +86,10 @@ class LDAPAuthenticator:
         return ldap3, ldap3.Server(self.cfg.url, use_ssl=self.cfg.url.startswith("ldaps://"), tls=tls,
                                    connect_timeout=5)
 
+    def _connect(self, ldap3, server, dn: str, password: str):
+        """One connection (tests replace this with ldap3's offline mock)."""
+        return ldap3.Connection(server, dn, password, auto_bind=False, receive_timeout=10)
+
     def role_for(self, groups: list[str]) -> str | None:
         best = None
         wanted = {k.lower(): v for k, v in self.cfg.group_roles.items()}
@@ -105,8 +109,7 @@ class LDAPAuthenticator:
         user_dn = None
         groups: list[str] = []
         if self.cfg.bind_dn:
-            svc = ldap3.Connection(server, self.cfg.bind_dn, os.environ.get(self.cfg.bind_password_env, ""),
-                                   auto_bind=False, receive_timeout=10)
+            svc = self._connect(ldap3, server, self.cfg.bind_dn, os.environ.get(self.cfg.bind_password_env, ""))
             if self.cfg.start_tls:
                 svc.start_tls()
             if not svc.bind():
@@ -124,7 +127,7 @@ class LDAPAuthenticator:
             if not self.cfg.user_dn_template:
                 raise AuthError("set auth.ldap.bind_dn or auth.ldap.user_dn_template")
             user_dn = self.cfg.user_dn_template.format(username=username)
-        conn = ldap3.Connection(server, user_dn, password, auto_bind=False, receive_timeout=10)
+        conn = self._connect(ldap3, server, user_dn, password)
         if self.cfg.start_tls:
             conn.start_tls()
         if not conn.bind():

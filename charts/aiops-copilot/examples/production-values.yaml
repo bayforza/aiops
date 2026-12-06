@@ -1,0 +1,102 @@
+# A live cluster: read-only, login through Active Directory, pgvector, model on a GPU node if there is one.
+# Keep this file outside the public repository once it holds your hostnames.
+
+image:
+  repository: registry.example.local/aiops/aiops-copilot
+  tag: "0.3.0"
+
+config:
+  environment:
+    name: dc01-ops
+    kind: live
+    allow_pull_requests: false
+    allow_cloud: false
+  alert_source:
+    mode: poll                # read the Alertmanager API; its configuration stays untouched
+    alertmanager_url: http://rancher-monitoring-alertmanager.cattle-monitoring-system.svc:9093
+    exclude_namespaces: [kube-system, cattle-system]
+  prometheus:
+    url: http://rancher-monitoring-prometheus.cattle-monitoring-system.svc:9090
+    labels: {cluster: dc01-ops}
+  loki:
+    enabled: false
+  log_search:
+    enabled: true
+    kind: elasticsearch
+    url: https://elastic.example.local:9200
+    index: "logs-*"
+    auth: {username: aiops_ro, password_env: AIOPS_ES_PASSWORD, ca_file: /etc/aiops-ca/ca.crt}
+  tracing:
+    enabled: true
+    kind: tempo
+    url: http://tempo-query-frontend.observability.svc:3200
+  vmware:
+    enabled: true
+    url: https://vcenter.example.local
+    username: aiops-ro@vsphere.local
+    ca_file: /etc/aiops-ca/ca.crt
+  database:
+    enabled: true
+    targets:
+      - {name: ledger-db, engine: postgresql, dsn: "host=pg-ledger.db port=5432 dbname=postgres user=aiops_ro",
+         password_env: AIOPS_DB_LEDGER_PASSWORD, workloads: [ledger-api]}
+  network:
+    enabled: true
+  auth:
+    enabled: true
+    webhook_token_env: AIOPS_WEBHOOK_TOKEN
+    ldap:
+      enabled: true
+      url: ldaps://dc01.example.local:636
+      ca_file: /etc/aiops-ca/ca.crt
+      bind_dn: CN=svc-aiops,OU=Service Accounts,DC=example,DC=local
+      user_base_dn: DC=example,DC=local
+      user_filter: (sAMAccountName={username})
+      group_roles:
+        CN=AIOps-Admins,OU=Groups,DC=example,DC=local: admin
+        CN=AIOps-Operators,OU=Groups,DC=example,DC=local: operator
+        CN=AIOps-Viewers,OU=Groups,DC=example,DC=local: viewer
+  investigation:
+    escalation: holmesgpt     # examples/holmes-values.yaml
+    holmesgpt:
+      url: http://holmes-holmes.aiops.svc:80
+      model: local
+      cloud_model: null       # "claude" only after the cloud is approved (cloud.enabled + environment.allow_cloud)
+  gitops:
+    dry_run: true
+  policy:
+    autonomy_level: 0
+
+secrets:
+  existingSecret: aiops-copilot-env   # AIOPS_SESSION_SECRET, AIOPS_LDAP_BIND_PASSWORD, AIOPS_WEBHOOK_TOKEN, ...
+
+extraVolumes:
+  - name: ca
+    configMap: {name: internal-ca}
+extraVolumeMounts:
+  - {name: ca, mountPath: /etc/aiops-ca, readOnly: true}
+
+nodeSelector: {workload: monitoring}
+tolerations:
+  - {key: dedicated, operator: Equal, value: monitoring, effect: NoSchedule}
+
+ollama:
+  enabled: true
+  models: [qwen2.5:7b-instruct]
+  embeddingModel: bge-m3
+  gpu:
+    enabled: false            # true on a GPU node (NVIDIA GPU Operator)
+  nodeSelector: {workload: monitoring}
+  tolerations:
+    - {key: dedicated, operator: Equal, value: monitoring, effect: NoSchedule}
+
+postgres:
+  enabled: true
+
+ingress:
+  enabled: true
+  className: nginx
+  host: aiops.example.local
+  tls: [{secretName: aiops-tls, hosts: [aiops.example.local]}]
+networkPolicy:
+  allowNamespaces: [cattle-monitoring-system, ingress-nginx]

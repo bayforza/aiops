@@ -70,8 +70,93 @@ notify:
 signals:
   providers: [rules]       # next: k8sgpt (E2)
 investigation:
-  escalation: null         # next: holmesgpt (E3); only when still uncertain and no strong rule decided
+  escalation: null         # holmesgpt (docs/holmesgpt.md); only when still uncertain and no strong rule decided
   escalate_below: 0.6      # on min(confidence, evidence score)
+  holmesgpt:
+    url: http://holmes-holmes.aiops.svc:80
+    api_key_env: AIOPS_HOLMES_API_KEY
+    model: local           # name in HolmesGPT's modelList (a local model)
+    cloud_model: null      # e.g. claude: only with cloud.enabled and never for local-only data
+    timeout_s: 300
+
+# Noise reduction (docs/adr/0005-learn-from-verified-fixes.md): alerts about one problem become one incident.
+correlation:
+  enabled: true
+  window_minutes: 15
+  group_by: [[namespace, workload], [vm], [host], [service], [instance], [namespace, alertname]]
+  topology_labels: [node, host, esxi_host, datastore]
+  storm_threshold: 10      # more new groups than this in the window: one storm incident
+
+# Learned resolutions and RAG: verified problems are answered without any model.
+knowledge:
+  enabled: true
+  backend: sqlite          # pgvector: PostgreSQL with the vector extension, DSN in AIOPS_POSTGRES_DSN
+  embedding:
+    provider: hashing      # openai: any OpenAI-compatible /v1/embeddings (Ollama bge-m3)
+    base_url: http://localhost:11434/v1
+    model: bge-m3
+    dimensions: 384
+  min_verified: 2          # successes before answering from memory
+  min_success_rate: 0.8
+  reuse_similarity: 0.95   # a near match this similar and trusted is reused too
+  few_shot: 3              # similar verified incidents given to the model as examples
+  min_similarity: 0.6
+  learn_from_ratings: true # a "correct" root-cause rating counts as a success
+
+# After a fix is applied (button in the UI, or the copilot's PR merged): watch, then learn.
+verification:
+  enabled: true
+  window_hours: 24
+  check_interval_s: 300
+  require_resolved: true
+  detect_merged_prs: true
+
+# Login (docs/helm.md). Users: aiops-copilot hash-password. LDAP / Active Directory groups map to roles.
+auth:
+  enabled: false
+  session_secret_env: AIOPS_SESSION_SECRET
+  session_hours: 8
+  users: []                # - {username: admin, password_hash: "scrypt$...", role: admin}
+  webhook_token_env: null  # e.g. AIOPS_WEBHOOK_TOKEN: Alertmanager sends it as a bearer token
+  secure_cookies: true
+  ldap:
+    enabled: false
+    url: ldaps://dc01.example.local:636
+    ca_file: null
+    bind_dn: null          # CN=svc-aiops,OU=Service Accounts,DC=example,DC=local
+    bind_password_env: AIOPS_LDAP_BIND_PASSWORD
+    user_base_dn: DC=example,DC=local
+    user_filter: (sAMAccountName={username})
+    group_roles: {}        # {CN=AIOps-Admins,OU=Groups,DC=example,DC=local: admin, AIOps-Operators: operator}
+    default_role: null
+
+# More sources (docs/sources.md). All read-only, all off by default.
+log_search:
+  enabled: false
+  kind: elasticsearch      # elasticsearch | opensearch | graylog
+  url: http://localhost:9200
+  index: "logs-*"          # Graylog: stream id or empty
+tracing:
+  enabled: false
+  kind: tempo              # tempo | jaeger
+  url: http://localhost:3200
+vmware:
+  enabled: false
+  url: https://vcenter.example.local
+  username: null
+  password_env: AIOPS_VMWARE_PASSWORD
+nutanix:
+  enabled: false
+  url: https://prism.example.local:9440
+  username: null
+  password_env: AIOPS_NUTANIX_PASSWORD
+database:
+  enabled: false
+  targets: []              # - {name: ledger-db, engine: postgresql, dsn: "host=... user=aiops_ro", password_env: ..., workloads: [ledger-api]}
+network:
+  enabled: false           # needs prometheus: node_exporter, CoreDNS, blackbox_exporter metrics
+git:
+  repos: []                # - {kind: github, repo: acme/payment-api, token_env: GITHUB_TOKEN, workloads: [payment-api]}
 
 runbooks_dir: runbooks
 output_dir: out

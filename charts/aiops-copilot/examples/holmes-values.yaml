@@ -1,0 +1,41 @@
+# HolmesGPT next to the copilot, using the same in-cluster Ollama; Claude optional.
+#   helm repo add robusta https://robusta-charts.storage.googleapis.com && helm repo update
+#   helm upgrade --install holmes robusta/holmes -n aiops -f charts/aiops-copilot/examples/holmes-values.yaml
+# Then in the copilot's values: config.investigation.escalation: holmesgpt (docs/holmesgpt.md).
+# The Service is <release>-holmes (holmes-holmes.aiops.svc, port 80).
+
+# The copilot sends {"model": "local"} or {"model": "claude"} with each request.
+modelList:
+  local:
+    # Any OpenAI-compatible server: the copilot chart's Ollama, vLLM or llama.cpp.
+    model: openai/qwen2.5:7b-instruct
+    api_base: http://aiops-copilot-ollama.aiops.svc:11434/v1
+    api_key: local
+    temperature: 0
+  # Uncomment only after the organisation approved sending incident data to Anthropic.
+  # claude:
+  #   model: anthropic/claude-sonnet-5-5
+  #   api_key: envRef:ANTHROPIC_API_KEY
+# extraEnvVarsSecrets: [holmes-llm-keys]   # kubectl -n aiops create secret generic holmes-llm-keys --from-literal=ANTHROPIC_API_KEY=...
+
+# Read-only investigation: Kubernetes, logs and Prometheus. No shell, no internet access.
+toolsets:
+  kubernetes/core: {enabled: true}
+  kubernetes/logs: {enabled: true}
+  prometheus/metrics:
+    enabled: true
+    config:
+      prometheus_url: http://kps-kube-prometheus-stack-prometheus.monitoring.svc:9090
+  internet: {enabled: false}
+  bash: {enabled: false}
+  robusta: {enabled: false}
+
+# The chart generates an API key into <release>-holmes-api-auth. Give the copilot the same key:
+#   kubectl -n aiops get secret holmes-holmes-api-auth -o jsonpath='{.data.apiKey}' | base64 -d
+# and put it in the copilot's secret as AIOPS_HOLMES_API_KEY.
+apiAuth:
+  enabled: true
+
+resources:
+  requests: {cpu: 100m, memory: 512Mi}
+  limits: {memory: 2Gi}

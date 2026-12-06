@@ -1,0 +1,26 @@
+AIOps Copilot {{ .Chart.AppVersion }} is installed in namespace {{ .Release.Namespace }}.
+
+UI (port-forward):
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "aiops.fullname" . }} 8080:{{ .Values.service.port }}
+  open http://localhost:8080/ui/
+{{- if .Values.ingress.enabled }}
+UI (ingress): https://{{ .Values.ingress.host }}/ui/
+{{- end }}
+
+Alertmanager webhook (receiver url):
+  http://{{ include "aiops.fullname" . }}.{{ .Release.Namespace }}.svc:{{ .Values.service.port }}/webhook/alertmanager
+  Use send_resolved: true so grouped incidents close when their alerts clear.
+{{- if .Values.config.auth.enabled }}
+
+Login is on. Add a user (hash printed by the image itself):
+  kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "aiops.fullname" . }} -- aiops-copilot hash-password --password '<password>'
+  then set config.auth.users in your values, or configure config.auth.ldap for LDAP / Active Directory.
+{{- end }}
+{{- if .Values.ollama.enabled }}
+
+Local model: Ollama at {{ include "aiops.ollamaUrl" . }} (models: {{ join ", " .Values.ollama.models }}).
+  The pull job downloads them after install; first analysis waits until it finishes.
+{{- end }}
+
+Check sources and read-only access from inside the pod:
+  kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "aiops.fullname" . }} -- aiops-copilot doctor

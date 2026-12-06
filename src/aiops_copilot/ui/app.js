@@ -16,18 +16,19 @@ const when = (iso) => {
 };
 const badge = (text, cls = "") => `<span class="badge ${cls}">${esc(text)}</span>`;
 const statusBadge = (s) => badge(s, `b-${s}`);
-const kindLabel = { local: "Local AI", cloud: "Cloud AI", rules: "Rules" };
-const whoBadge = (w) => (w ? `${badge(kindLabel[w.kind] || w.kind, `b-${w.kind}`)} <span class="mono nowrap">${esc(w.kind === "rules" ? "deterministic" : w.name)}</span>` : "–");
+const kindLabel = { local: "Local AI", cloud: "Cloud AI", rules: "Rules", memory: "Memory" };
+const whoBadge = (w) => (w ? `${badge(kindLabel[w.kind] || w.kind, `b-${w.kind}`)} <span class="mono nowrap">${esc(w.kind === "rules" ? "deterministic" : w.kind === "memory" ? "verified fix, no model" : w.name)}</span>` : "–");
 const voteBadge = (v) => (v ? badge(v, `b-${v}`) : '<span class="muted">–</span>');
 const meter = (x) => {
   if (x == null) return "–";
   const cls = x >= 0.75 ? "hi" : x >= 0.5 ? "mid" : "lo";
   return `<span class="meter ${cls}"><span class="bar"><i style="width:${Math.round(x * 100)}%"></i></span>${pct(x)}</span>`;
 };
-const target = (t) => [t.namespace, t.workload || t.pod].filter(Boolean).map((x) => `<span class="chip">${esc(x)}</span>`).join("") || "–";
+const target = (t) => [t.namespace, t.workload || t.pod || t.vm || t.host || t.service, t.database].filter(Boolean).map((x) => `<span class="chip">${esc(x)}</span>`).join("") || "–";
 
 async function api(path, opts) {
   const r = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts });
+  if (r.status === 401) { location.href = "/ui/login.html"; throw new Error("login required"); }
   if (!r.ok) throw new Error(`${r.status} ${await r.text()}`);
   return r.json();
 }
@@ -55,8 +56,18 @@ async function loadInfo() {
   const envBadge = badge(`${env.kind === "live" ? "LIVE" : "Lab"}: ${env.name}`, env.kind === "live" ? "b-live" : "b-lab");
   const srcBadge = src.mode === "poll" ? badge(pollErr ? "Alertmanager unreachable" : "Pulling alerts", pollErr ? "b-live" : "") : "";
   document.title = `${env.name} · AIOps Copilot`;
+  const groups = i.correlation && i.correlation.enabled ? badge(`${i.correlation.open_groups} open groups`, "b-grouped") : "";
+  let user = "";
+  if (i.auth && i.auth.enabled) {
+    try {
+      const me = await api("/api/me");
+      user = `<span class="userbox">${badge(`${me.username} · ${me.role}`)} <button class="btn" id="logout">Sign out</button></span>`;
+    } catch { /* redirected */ }
+  }
   document.getElementById("topmeta").innerHTML =
-    `${envBadge} ${srcBadge} ${locals || badge("Rules only", "b-rules")} ${cloud} ${mode}`;
+    `${envBadge} ${srcBadge} ${locals || badge("Rules only", "b-rules")} ${cloud} ${mode} ${groups} ${user}`;
+  const lo = document.getElementById("logout");
+  if (lo) lo.onclick = async () => { await fetch("/api/logout", { method: "POST" }); location.href = "/ui/login.html"; };
 }
 
 // ---------- overview ----------
@@ -81,6 +92,9 @@ async function viewDashboard() {
       ${kpi("Rated by operators", s.incidents ? pct(s.rated / s.incidents) : "–", `${s.rated} of ${s.incidents} incidents`)}
       ${kpi("Time to analysis (p50)", ms(lat.total.p50), `p95 ${ms(lat.total.p95)} · max ${ms(lat.total.max)}`)}
       ${kpi("Cloud usage", pct(s.cloud.rate), `${s.cloud.asked} second opinions · ${s.cloud.agreed} agreed`)}
+      ${kpi("Answered without a model", pct(s.no_model && s.no_model.rate), `${s.no_model ? s.no_model.memory : 0} from verified memory`)}
+      ${kpi("Alert noise removed", pct(s.grouping && s.grouping.noise_reduction), `${s.grouping ? s.grouping.grouped_alerts : 0} alerts folded into open incidents`)}
+      ${kpi("Fixes verified", (s.verification && s.verification.worked) || 0, `${(s.verification && s.verification.failed) || 0} failed · ${(s.verification && s.verification.watching) || 0} watching`)}
     </div>
     <div class="grid two">
       <div class="card"><h2>Who answered</h2>${answererTable(s.answered_by)}</div>
@@ -131,7 +145,8 @@ async function viewIncidents() {
   const f = state.filters;
   const qs = new URLSearchParams(Object.entries(f).filter(([, v]) => v)).toString();
   const items = await api(`/api/incidents${qs ? `?${qs}` : ""}`);
-  const cats = ["", "oom", "bad_deploy", "image_pull", "config_error", "dependency", "disk_full", "probe_failure", "unknown"];
+  const cats = ["", "oom", "bad_deploy", "image_pull", "config_error", "dependency", "disk_full", "probe_failure",
+    "infrastructure", "database", "network", "unknown"];
   $app.innerHTML = `
     <div class="pagehead"><h1>Incidents</h1><span class="sub">${items.length} shown</span></div>
     <div class="filters">
@@ -148,7 +163,7 @@ async function viewIncidents() {
         <td>${target(i.target)}</td><td>${esc(i.category)}</td>
         <td><div class="clip">${esc(i.root_cause)}</div></td>
         <td>${meter(i.confidence)}</td><td>${whoBadge(i.answered_by)}</td><td class="num">${ms(i.total_ms)}</td>
-        <td>${i.vote ? `${voteBadge(i.vote.root_cause)}` : '<span class="muted">not rated</span>'}</td>
+        <td>${i.vote ? `${voteBadge(i.vote.root_cause)}` : '<span class="muted">not rated</span>'}${i.verification ? ` ${badge(i.verification, `b-${i.verification}`)}` : ""}</td>
       </tr>`).join("")}
     </tbody></table>` : '<div class="empty">No incidents match. Trigger a scenario (make scenario-oom) or send an alert to /webhook/alertmanager.</div>'}</div>`;
   document.querySelectorAll("#statusSeg button").forEach((b) => b.onclick = () => { f.status = b.dataset.s; viewIncidents(); });
@@ -191,6 +206,9 @@ async function viewIncident(id) {
           ${a.evidence.length ? `<h3>Evidence</h3><ul class="clean">${a.evidence.map((e) => `<li>${esc(e)}</li>`).join("")}</ul>` : ""}
           ${a.confidence_reasons.length ? `<h3>Why this confidence</h3><ul class="clean">${a.confidence_reasons.map((e) => `<li>${esc(e)}</li>`).join("")}</ul>` : ""}
           ${a.notes.length ? `<h3>Notes</h3><ul class="clean">${a.notes.map((e) => `<li>${esc(e)}</li>`).join("")}</ul>` : ""}
+          ${a.memory ? `<h3>Learned resolution</h3><p>${badge("Memory", "b-memory")} worked ${a.memory.worked}× · failed ${a.memory.failed}× · ${pct(a.memory.success_rate)} success · similarity ${pct(a.memory.similarity)}</p>
+            <p class="muted">Earlier incidents: ${(a.memory.incidents || []).map((x) => `<a class="mono" href="#/incident/${esc(x)}">${esc(x)}</a>`).join(", ") || "–"}</p>` : ""}
+          ${a.similar && a.similar.length ? `<h3>Similar verified incidents given to the model</h3><ul class="clean">${a.similar.map((x) => `<li>${pct(x.similarity)} · ${esc(x.alert)} · <strong>${esc(x.category)}</strong> · worked ${x.worked}×: ${esc(x.root_cause)}</li>`).join("")}</ul>` : ""}
         </div>
         <div class="card">
           <h2>Fix</h2>
@@ -206,6 +224,8 @@ async function viewIncident(id) {
           ${inc.signals.length ? `<table><thead><tr><th>Signal</th><th>Detail</th><th class="num">Weight</th></tr></thead><tbody>${inc.signals.map((s) => `<tr><td><span class="chip">${esc(s.kind)}</span></td><td>${esc(s.detail)}</td><td class="num">${s.weight.toFixed(1)}</td></tr>`).join("")}</tbody></table>` : '<p class="muted">No deterministic signal.</p>'}
           ${inc.context.log_templates.length ? `<h3>Log patterns (Drain3)</h3><table><thead><tr><th class="num">Count</th><th>Template</th></tr></thead><tbody>${inc.context.log_templates.slice(0, 12).map((l) => `<tr><td class="num">${l.count}</td><td class="mono" style="${l.is_error ? "color:var(--bad)" : ""}">${esc(l.template)}</td></tr>`).join("")}</tbody></table>` : ""}
           ${inc.context.metrics.length ? `<h3>Metrics</h3><table><thead><tr><th>Metric</th><th class="num">Last</th><th class="num">Max</th></tr></thead><tbody>${inc.context.metrics.map((m) => `<tr><td>${esc(m.name)}</td><td class="num">${m.last ?? "–"} ${esc(m.unit)}</td><td class="num">${m.max ?? "–"} ${esc(m.unit)}</td></tr>`).join("")}</tbody></table>` : ""}
+          ${(inc.context.findings || []).length ? `<h3>Infrastructure, database and network</h3><table><thead><tr><th>Source</th><th>Finding</th><th>Detail</th></tr></thead><tbody>${inc.context.findings.map((f) => `<tr><td><span class="chip">${esc(f.source)}</span></td><td>${esc(f.kind)}</td><td>${esc(f.detail)}</td></tr>`).join("")}</tbody></table>` : ""}
+          ${(inc.context.traces || []).length ? `<h3>Traces</h3><table><thead><tr><th>Operation</th><th class="num">Errors</th><th>Fails in</th><th class="num">p95</th><th>Sample</th></tr></thead><tbody>${inc.context.traces.map((t) => `<tr><td><span class="chip">${esc(t.source)}</span>${esc(t.service)} ${esc(t.operation)}</td><td class="num">${t.error_spans}/${t.total}</td><td>${esc(t.downstream || "–")}</td><td class="num">${ms(t.p95_ms)}</td><td class="mono">${esc(t.sample)}</td></tr>`).join("")}</tbody></table>` : ""}
           ${inc.context.changes.length ? `<h3>Recent changes</h3><ul class="clean">${inc.context.changes.map((c) => `<li><span class="chip">${esc(c.source)}</span>${esc(c.description)}</li>`).join("")}</ul>` : ""}
           ${inc.context.events.length ? `<details><summary>Kubernetes events (${inc.context.events.length})</summary><pre>${esc(inc.context.events.join("\n"))}</pre></details>` : ""}
           ${inc.context.errors.length ? `<h3>Collector errors</h3><ul class="clean">${inc.context.errors.map((e) => `<li class="muted">${esc(e)}</li>`).join("")}</ul>` : ""}
@@ -218,8 +238,21 @@ async function viewIncident(id) {
           <dt>Masking</dt><dd>${a.second_opinion.placeholders} names replaced · ${a.second_opinion.secrets_removed} secrets removed</dd></dl>
           <p class="muted">${esc(a.second_opinion.root_cause)}</p>
           <details><summary>Exactly what was sent</summary><pre>${esc(a.second_opinion.sent_payload)}</pre></details></div>` : ""}
+        ${a.deep_investigation ? `<div class="card"><h2>Deep investigation</h2>
+          <dl class="kv"><dt>Engine</dt><dd>${badge(kindLabel[a.deep_investigation.kind] || a.deep_investigation.kind, `b-${a.deep_investigation.kind}`)} <span class="mono">${esc(a.deep_investigation.name)}</span></dd>
+          <dt>Took</dt><dd>${ms(a.deep_investigation.ms)}</dd>
+          <dt>Said</dt><dd>${esc(a.deep_investigation.category)} · ${pct(a.deep_investigation.confidence)} · evidence ${pct(a.deep_investigation.evidence_score)}</dd>
+          <dt>Used</dt><dd>${a.deep_investigation.used ? badge("yes", "b-correct") : badge("no, previous result kept")}</dd></dl>
+          <p class="muted">${esc(a.deep_investigation.root_cause)}</p></div>` : ""}
       </div>
       <div class="stack">
+        <div class="card">
+          <h2>Did the fix work?</h2>
+          ${verificationBlock(inc.verification, state.info)}
+        </div>
+        ${d.group ? `<div class="card"><h2>Grouped alerts ${badge(`${d.group.count}`, "b-grouped")}${d.group.storm ? ` ${badge("storm", "b-live")}` : ""}</h2>
+          <p class="muted">Analysed once; the alerts below joined this incident instead of opening new ones. Group key <span class="mono">${esc(d.group.key)}</span> · ${esc(d.group.status)}</p>
+          <ul class="timeline">${d.group.alerts.slice().reverse().slice(0, 30).map((x) => `<li><strong>${esc(x.alertname)}</strong> <span class="muted">${when(x.at)} · ${esc(x.reason)}</span>${x.summary ? `<div class="muted">${esc(x.summary)}</div>` : ""}</li>`).join("")}</ul></div>` : ""}
         <div class="card">
           <h2>Was this right?</h2>
           <form id="fb">
@@ -255,6 +288,12 @@ async function viewIncident(id) {
       </div>
     </div>`;
 
+  const ap = document.getElementById("applied");
+  if (ap) ap.onclick = async () => {
+    const note = document.getElementById("appliedNote").value || "";
+    await api(`/api/incidents/${encodeURIComponent(id)}/applied`, { method: "POST", body: JSON.stringify({ note }) });
+    toast("Watching for the problem to come back"); viewIncident(id);
+  };
   document.querySelectorAll("[data-st]").forEach((b) => b.onclick = async () => {
     await api(`/api/incidents/${encodeURIComponent(id)}/status`, { method: "POST", body: JSON.stringify({ status: b.dataset.st }) });
     toast(`Marked ${b.dataset.st}`); viewIncident(id);
@@ -303,10 +342,33 @@ function eventDetail(e) {
   return bits.length ? `<div class="muted">${bits.join(" · ")}</div>` : "";
 }
 
+function verificationBlock(v, info) {
+  const hours = info && info.verification ? info.verification.window_hours : 24;
+  if (!v) {
+    return `<p class="muted">After you apply the fix, the copilot watches for ${hours} h. If the problem does not come back and the alert resolves, it learns this root cause and fix and answers the same problem from memory next time, without asking a model.</p>
+      <input type="text" id="appliedNote" placeholder="What did you do? (optional)" style="width:100%">
+      <button class="btn primary" id="applied" style="margin-top:8px">Fix applied, start watching</button>`;
+  }
+  const learned = v.learned ? `<p class="muted">Learned: worked ${v.learned.worked}× · failed ${v.learned.failed}× · ${v.learned.trusted ? "answered from memory from now on" : "not trusted yet"}</p>` : "";
+  return `<p>${badge(v.status, `b-${v.status}`)} applied ${when(v.applied_at)} by ${esc(v.applied_by)} (${esc(v.source)})</p>
+    ${v.status === "watching" ? `<p class="muted">Watching until ${esc(new Date(v.until).toLocaleString())}; ${(v.checks || []).length} checks without recurrence.</p>` : `<p>${esc(v.reason || "")}</p>`}
+    ${v.note ? `<p class="muted">${esc(v.note)}</p>` : ""}${learned}`;
+}
+
+// ---------- knowledge ----------
+async function viewKnowledge() {
+  const rows = await api("/api/knowledge");
+  $app.innerHTML = `
+    <div class="pagehead"><h1>Knowledge</h1><span class="sub">Root causes and fixes the copilot learned from verified incidents and operator ratings</span></div>
+    <div class="card tablewrap">${rows.length ? `<table><thead><tr><th>Alert</th><th>Target</th><th>Category</th><th>Root cause</th><th>Runbook</th><th class="num">Worked</th><th class="num">Failed</th><th>Answer from memory</th><th>Updated</th></tr></thead><tbody>
+      ${rows.map((r) => `<tr><td><strong>${esc(r.alert)}</strong></td><td><span class="chip">${esc(r.target)}</span></td><td>${esc(r.category)}</td><td><div class="clip">${esc(r.root_cause)}</div></td><td class="mono">${esc(r.runbook_id || "–")}</td><td class="num">${r.successes}</td><td class="num">${r.failures}</td><td>${r.trusted ? badge("yes", "b-memory") : badge("not yet")}</td><td>${when(r.updated_at)}</td></tr>`).join("")}
+    </tbody></table>` : '<div class="empty">Nothing learned yet. Mark a fix as applied on an incident; after the verification window it shows up here.</div>'}</div>`;
+}
+
 // ---------- alerts ----------
 async function viewAlerts() {
   const rows = await api("/api/alerts");
-  const dec = { queued: "", analysed: "b-local", deduplicated: "", resolved: "b-resolved", failed: "b-wrong" };
+  const dec = { queued: "", analysed: "b-local", grouped: "b-grouped", deduplicated: "", resolved: "b-resolved", failed: "b-wrong" };
   $app.innerHTML = `
     <div class="pagehead"><h1>Alerts</h1><span class="sub">Everything Alertmanager sent, including duplicates and resolved notifications</span></div>
     <div class="card tablewrap">${rows.length ? `<table><thead><tr><th>Received</th><th>Alert</th><th>Severity</th><th>State</th><th>What happened</th><th>Labels</th><th>Incident</th></tr></thead><tbody>
@@ -354,6 +416,7 @@ async function route() {
     else if (page === "incidents") await viewIncidents();
     else if (page === "alerts") await viewAlerts();
     else if (page === "models") await viewModels();
+    else if (page === "knowledge") await viewKnowledge();
     else await viewDashboard();
   } catch (err) {
     $app.innerHTML = `<div class="card empty">Could not load: ${esc(err.message)}</div>`;

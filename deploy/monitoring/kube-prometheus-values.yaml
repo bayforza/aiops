@@ -54,9 +54,10 @@ alertmanager:
       - name: "null"
       - name: aiops-copilot
         webhook_configs:
-          # The copilot runs on the Mac host; Docker Desktop resolves host.docker.internal from pods.
-          - url: http://host.docker.internal:8080/webhook/alertmanager
-            send_resolved: false
+          # The copilot runs in the cluster (make lab-install, Helm release "aiops-copilot" in namespace aiops).
+          # send_resolved: grouped incidents close when all their alerts clear.
+          - url: http://aiops-copilot.aiops.svc:8080/webhook/alertmanager
+            send_resolved: true
 
 prometheusOperator:
   resources:

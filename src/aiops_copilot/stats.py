@@ -132,4 +132,13 @@ def compute(incidents: list[Incident], votes: dict[str, dict[str, Any]], alerts:
                   "rate": round(cloud_asked / n, 3) if n else None},
         "confidence_by_vote": {k: avg(v) for k, v in conf_by_vote.items()},
         "per_day": dict(sorted(per_day.items())),
+        # The product goal: fewer model calls over time. Memory answers ask no model at all.
+        "no_model": {
+            "memory": sum(1 for i in incidents if i.analysis.answered_by.get("kind") == "memory"),
+            "rate": round(sum(1 for i in incidents if not i.model_calls) / n, 3) if n else None,
+        },
+        "grouping": {"grouped_alerts": decisions.get("grouped", 0),
+                     "noise_reduction": round(decisions.get("grouped", 0) /
+                                              max(1, decisions.get("grouped", 0) + decisions.get("analysed", 0)), 3)},
+        "verification": dict(Counter((i.verification or {}).get("status") for i in incidents if i.verification)),
     }

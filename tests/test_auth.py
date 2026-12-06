@@ -93,3 +93,38 @@ def test_ldap_role_mapping_and_escaping():
         ldap.authenticate("x", "")
     except AuthError as exc:
         assert "empty password" in str(exc)
+
+
+def test_ldap_flow_against_an_offline_directory(monkeypatch):
+    """The real bind/search/bind sequence, against ldap3's in-memory mock directory."""
+    import ldap3
+
+    monkeypatch.setenv("AIOPS_LDAP_BIND_PASSWORD", "svc-pass")
+    entries = {
+        "CN=svc-aiops,OU=Svc,DC=corp,DC=local": {"objectClass": ["user"], "sAMAccountName": "svc-aiops",
+                                                  "userPassword": "svc-pass"},
+        "CN=Bayram,OU=Users,DC=corp,DC=local": {"objectClass": ["user"], "sAMAccountName": "bayram",
+                                                 "userPassword": "ad-pass",
+                                                 "memberOf": ["CN=AIOps-Operators,OU=Groups,DC=corp,DC=local"]},
+    }
+
+    class Offline(LDAPAuthenticator):
+        def _server(self):
+            return ldap3, ldap3.Server("fake-dc")
+
+        def _connect(self, ldap3_mod, server, dn, password):
+            conn = ldap3_mod.Connection(server, dn, password, client_strategy=ldap3_mod.MOCK_SYNC)
+            for edn, attrs in entries.items():
+                conn.strategy.add_entry(edn, attrs)
+            return conn
+
+    cfg = LDAPConfig(enabled=True, bind_dn="CN=svc-aiops,OU=Svc,DC=corp,DC=local", user_base_dn="DC=corp,DC=local",
+                     group_roles={"AIOps-Operators": "operator"})
+    user = Offline(cfg).authenticate("bayram", "ad-pass")
+    assert (user.username, user.role, user.source) == ("bayram", "operator", "ldap")
+    for bad in (("bayram", "wrong"), ("nobody", "x"), ("*", "ad-pass")):
+        try:
+            Offline(cfg).authenticate(*bad)
+            raise AssertionError(f"{bad} should fail")
+        except AuthError:
+            pass

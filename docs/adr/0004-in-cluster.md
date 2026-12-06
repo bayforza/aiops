@@ -1,4 +1,4 @@
-# ADR 0003: Run the copilot inside the live cluster, on the monitoring nodes
+# ADR 0004: Run the copilot inside the live cluster, on the monitoring nodes
 
 - **Status:** Accepted, 2026-11-30
 - **Decider:** Bayram Karagöz

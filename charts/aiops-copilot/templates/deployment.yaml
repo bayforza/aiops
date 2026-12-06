@@ -1,0 +1,124 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "aiops.fullname" . }}
+  labels: {{- include "aiops.labels" . | nindent 4 }}
+    app.kubernetes.io/component: copilot
+spec:
+  replicas: {{ .Values.replicaCount }}
+  strategy:
+    type: Recreate          # the ReadWriteOnce volume moves with the pod
+  selector:
+    matchLabels: {{- include "aiops.selector" . | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "aiops.selector" . | nindent 8 }}
+      annotations:
+        checksum/config: {{ include "aiops.config" . | sha256sum }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "aiops.serviceAccount" . }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext: {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if .Values.gitopsClone.enabled }}
+      initContainers:
+        - name: gitops-clone
+          image: {{ .Values.gitopsClone.image }}
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -e
+              url={{ .Values.gitopsClone.url | quote }}
+              if [ -n "$GIT_TOKEN" ]; then url=$(echo "$url" | sed "s#https://#https://x-access-token:${GIT_TOKEN}@#"); fi
+              if [ -d /data/gitops/.git ]; then
+                git -C /data/gitops fetch --depth 50 origin {{ .Values.gitopsClone.branch }} && \
+                git -C /data/gitops reset --hard FETCH_HEAD
+              else
+                git clone --depth 50 --branch {{ .Values.gitopsClone.branch }} "$url" /data/gitops
+              fi
+              git -C /data/gitops remote set-url origin {{ .Values.gitopsClone.url | quote }}
+          {{- if or .Values.secrets.existingSecret .Values.secrets.values }}
+          envFrom:
+            - secretRef:
+                name: {{ include "aiops.secretName" . }}
+          {{- end }}
+          securityContext: {{- toYaml .Values.securityContext | nindent 12 }}
+          env:
+            - {name: HOME, value: /tmp}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: tmp, mountPath: /tmp}
+      {{- end }}
+      containers:
+        - name: copilot
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["serve"]
+          ports:
+            - name: http
+              containerPort: {{ .Values.config.server.port | default 8080 }}
+          env:
+            - name: AIOPS_CONFIG
+              value: /etc/aiops/config.yaml
+            {{- if .Values.postgres.enabled }}
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "aiops.postgresSecret" . }}
+                  key: POSTGRES_PASSWORD
+            - name: AIOPS_POSTGRES_DSN
+              value: "host={{ include "aiops.fullname" . }}-postgres port=5432 dbname={{ .Values.postgres.database }} user={{ .Values.postgres.username }} password=$(POSTGRES_PASSWORD)"
+            {{- end }}
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- if or .Values.secrets.existingSecret .Values.secrets.values }}
+          envFrom:
+            - secretRef:
+                name: {{ include "aiops.secretName" . }}
+          {{- end }}
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            initialDelaySeconds: 20
+            periodSeconds: 30
+          resources: {{- toYaml .Values.resources | nindent 12 }}
+          securityContext: {{- toYaml .Values.securityContext | nindent 12 }}
+          volumeMounts:
+            - {name: config, mountPath: /etc/aiops, readOnly: true}
+            - {name: data, mountPath: /data}
+            - {name: tmp, mountPath: /tmp}
+            {{- with .Values.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+      volumes:
+        - name: config
+          configMap:
+            name: {{ include "aiops.fullname" . }}-config
+        - name: data
+          {{- if .Values.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ include "aiops.fullname" . }}-data
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+        - name: tmp
+          emptyDir: {}
+        {{- with .Values.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}

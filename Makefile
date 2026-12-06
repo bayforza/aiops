@@ -5,7 +5,7 @@ PY ?= $(if $(wildcard .venv/bin/python),.venv/bin/python,python3)
 ENV ?= mac
 CONFIG ?= environments/$(ENV).yaml
 
-.PHONY: setup cluster monitoring up run doctor eval eval-rules demo-ui test lint down scenario-%
+.PHONY: setup cluster monitoring up run doctor eval eval-rules demo-ui test lint down scenario-% image lab-install lab-ui lab-uninstall helm-lint
 
 setup:            ## install tools, pull the model, create venv (macOS)
 	./scripts/setup-mac.sh
@@ -23,9 +23,28 @@ monitoring:       ## Prometheus + Alertmanager + Grafana + Loki + Alloy
 	helm upgrade --install alloy grafana/alloy -n monitoring -f deploy/monitoring/alloy-values.yaml --wait
 	kubectl apply -f deploy/monitoring/extras.yaml
 
-up: cluster monitoring
+up: cluster monitoring lab-install  ## kind + monitoring + the copilot, all in the cluster
 
-run:              ## start the copilot webhook receiver on :8080
+# The copilot, Ollama and (optionally) pgvector run inside the kind cluster, like on any other cluster.
+IMAGE ?= aiops-copilot:dev
+LAB_ADMIN_PASSWORD ?= change-me-lab-admin
+image:            ## build the container image
+	docker build -t $(IMAGE) .
+
+lab-install: image  ## install the chart into kind (namespace aiops); UI login: admin / LAB_ADMIN_PASSWORD
+	kind load docker-image $(IMAGE) --name aiops
+	IMAGE=$(IMAGE) ./scripts/lab-install.sh '$(LAB_ADMIN_PASSWORD)'
+
+lab-ui:           ## open the in-cluster UI on http://localhost:8080/ui/
+	kubectl -n aiops port-forward svc/aiops-copilot 8080:8080
+
+lab-uninstall:
+	helm uninstall aiops-copilot -n aiops
+
+helm-lint:
+	helm lint charts/aiops-copilot -f charts/aiops-copilot/examples/lab-values.yaml
+
+run:              ## development only: run the copilot from the source tree on :8080
 	$(PY) -m aiops_copilot.cli -c $(CONFIG) serve --port 8080
 
 doctor:           ## check the environment: sources reachable, cluster access read-only

@@ -2,19 +2,33 @@
 
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-A **read-only** incident copilot that runs inside your organisation. It receives an alert from
-Alertmanager, gathers context from Kubernetes, Prometheus, Loki and Git, finds the root cause with a
-**local LLM**, and proposes the fix as a **pull request** to your GitOps repository. It never executes
-anything itself and never merges.
+A **read-only** incident copilot that runs inside your organisation, installed with one Helm chart into any
+Kubernetes cluster. It groups the alerts of one problem into one incident, gathers context from every layer
+(Kubernetes, Prometheus, Loki / Elasticsearch / OpenSearch / Graylog, Tempo / Jaeger, VMware, Nutanix,
+databases, the network, Git), finds the root cause with rules and a **local LLM**, and proposes the fix as a
+**pull request** or runbook. It never executes anything itself and never merges.
+
+After a fix is applied it **watches for 24 hours**. If the problem stays gone, it learns the root cause and fix,
+and the next time the same problem appears it answers **from memory, without asking any model**. The cloud is
+asked rarely, only with anonymised data, and only if you allow it; the local model is asked less and less.
 
 ```
-Alertmanager ──webhook──▶ Copilot ──▶ Kubernetes / Prometheus / Loki / Git   (read-only)
-                              │
-                              ├─ Drain3 log templates + rule-based signals (CPU, milliseconds)
-                              ├─ Local LLM (Ollama / llama.cpp / vLLM, OpenAI-compatible API)
-                              ├─ Evidence score → if uncertain, cloud second opinion on an anonymised summary (optional, off by default)
-                              ├─ Runbook selection  →  GitOps patch  →  PR (a human approves)
-                              └─ Hash-chained audit log  +  Slack/Teams notification
+Alertmanager ─▶ grouping (one problem = one incident, storms folded)
+                   │
+                   ▼
+          collectors (read-only) ─▶ rules + Drain3 ─▶ memory hit? ──yes──▶ verified root cause + fix (no model)
+                                                         │ no
+                                                         ▼
+                                    local LLM + similar verified incidents (RAG, pgvector)
+                                                         │ uncertain?
+                                                         ▼
+                              cloud second opinion (anonymised, optional) · HolmesGPT deep investigation
+                                                         │
+                                                         ▼
+               evidence score + policy gate ─▶ runbook ─▶ GitOps PR / manual steps (a human approves)
+                                                         │
+                                                         ▼
+                         fix applied ─▶ 24 h verification ─▶ worked / failed ─▶ memory + LoRA training data
 ```
 
 ![Incident overview (demo data from the recorded incidents, mocked models)](docs/images/ui-overview.png)
@@ -41,6 +55,29 @@ Alertmanager ──webhook──▶ Copilot ──▶ Kubernetes / Prometheus / 
 Try it without a cluster: `make demo-ui` runs the recorded incidents into `out/aiops.db`, then `make run`.
 
 ![Incident detail (demo data, mocked models)](docs/images/ui-incident.png)
+
+## Install
+
+```bash
+helm upgrade --install aiops-copilot charts/aiops-copilot -n aiops --create-namespace -f my-values.yaml
+```
+
+The chart brings the copilot (read-only ClusterRole, NetworkPolicy, non-root), Ollama with the model pulled
+for you (GPU optional), and optionally PostgreSQL with pgvector. Login with local users or LDAP / Active
+Directory groups. Guide: [docs/helm.md](docs/helm.md). HolmesGPT next to it: [docs/holmesgpt.md](docs/holmesgpt.md).
+All sources and their least-privilege accounts: [docs/sources.md](docs/sources.md).
+
+## What makes it different
+
+- **Alert grouping first.** Alerts with the same workload, VM, host or service, or on the same node or datastore,
+  within 15 minutes join one incident; more than 10 new problems at once become one storm incident. One
+  analysis, one notification. The UI shows the noise removed.
+- **Learns from outcomes, not from its own confidence.** "Fix applied" (or the PR merged) starts a 24-hour
+  window. The problem coming back, or the alert still firing at the end, is a failure. After two verified
+  successes the same problem is answered from memory in milliseconds; a later failure sends it back to the models.
+- **Local first.** Rules and memory before the local model, the local model before HolmesGPT, the cloud last and
+  never for local-only namespaces or classified data.
+- **Every layer.** Infrastructure, database and network categories with their own rules and runbooks.
 
 ## Design principles
 
@@ -104,12 +141,13 @@ make train-data   # operator-confirmed incidents -> out/<env>/training/train.jso
 
 ## Local test environment (macOS on Apple Silicon, 16 GB)
 
-Give Docker Desktop ~6 GB of RAM. Ollama runs outside the cluster, on the Mac, using Metal.
+Everything runs inside the kind cluster, installed with the same Helm chart as production: nothing but
+Docker Desktop, kind, kubectl and helm on the Mac. Give Docker Desktop about 10 GB of RAM.
 
 ```bash
-make setup          # kind, kubectl, helm, ollama + model (qwen2.5:7b-instruct) + .venv
-make up             # kind cluster + Prometheus/Alertmanager/Grafana + Loki + Alloy (~5-10 min)
-make run            # copilot listens on :8080 (keep it running in a separate terminal)
+make setup          # kind, kubectl, helm (Ollama and .venv only for development with make run)
+make up             # kind + Prometheus/Alertmanager/Grafana + Loki + Alloy + the copilot chart with Ollama
+make lab-ui         # UI on http://localhost:8080/ui/ (user admin, password LAB_ADMIN_PASSWORD in the Makefile)
 
 make scenario-oom           # checkout-api OOMKilled           → proposes a memory limit increase
 make scenario-bad-deploy    # payment-gateway crashes on a new image → proposes rollback to the previous image
@@ -130,8 +168,9 @@ The alert arrives within 1-2 minutes. Results:
 The copilot uses a temporary git worktree and never touches your working directory. The scenario scripts
 make their "deploy" inside `gitops/apps`, so in PR mode commit and push that change first.
 
-> Alertmanager reaches the copilot via `host.docker.internal:8080` (Docker Desktop). If it does not, check
-> `kubectl -n monitoring logs alertmanager-kps-kube-prometheus-stack-alertmanager-0`.
+> Alertmanager reaches the copilot through the in-cluster service `aiops-copilot.aiops.svc:8080`. If it does
+> not, check `kubectl -n monitoring logs alertmanager-kps-kube-prometheus-stack-alertmanager-0`.
+> `make run` still runs the copilot from the source tree for development.
 
 ## Two environments: Mac lab and a live cluster
 
@@ -174,7 +213,13 @@ The model writes `root_cause` in the language set by `llm.language` (default `en
 
 | Path | Contents |
 |---|---|
-| `src/aiops_copilot/collectors/` | Kubernetes, Prometheus, Loki, Git (read-only) |
+| `src/aiops_copilot/collectors/` | Kubernetes, Prometheus, Loki, Elasticsearch/OpenSearch/Graylog, Tempo/Jaeger, VMware, Nutanix, databases, network, Git (read-only) |
+| `src/aiops_copilot/correlate.py` | Alert grouping and storm detection |
+| `src/aiops_copilot/knowledge.py`, `vectors.py` | Learned resolutions, RAG, sqlite / pgvector, embeddings |
+| `src/aiops_copilot/verify.py` | 24 h post-action verification |
+| `src/aiops_copilot/auth.py` | Login: local users, LDAP / Active Directory, sessions |
+| `charts/aiops-copilot/` | Helm chart; `examples/` for the lab, production and HolmesGPT |
+| `scripts/train/` | LoRA training (mlx-lm, Unsloth) and the eval gate |
 | `src/aiops_copilot/preprocess/` | Drain3 log summary, rule-based signals, context budget |
 | `src/aiops_copilot/providers/` | Pluggable engines: signal providers (rules, next k8sgpt) and deep investigators (next HolmesGPT) |
 | `src/aiops_copilot/llm.py` | Model clients, prompt and answer JSON schema |
@@ -201,12 +246,14 @@ The model writes `root_cause` in the language set by `llm.language` (default `en
 |---|---|---|
 | 1 | Local AI engine: collectors, Drain3, rules, local LLM, runbooks, dry-run PR, audit, eval | Done |
 | 2 | Hybrid AI: evidence score, local/cloud routing, anonymisation, cloud usage rate | Done |
-| 3 | Feedback and knowledge base: incident UI, correct/partial/wrong rating, accuracy and latency per model, several local models, Claude as cloud option | This release |
-| 3b | PostgreSQL + pgvector, RAG over past incidents and ratings, interactive Slack/Teams buttons | Next |
+| 3 | Feedback and knowledge base: incident UI, correct/partial/wrong rating, accuracy and latency per model, several local models, Claude as cloud option | Done |
+| 3b | PostgreSQL + pgvector, RAG over verified incidents, answers from memory, 24 h fix verification, alert grouping, LoRA scripts | This release |
+| 3d | Helm chart (copilot + Ollama + pgvector), login with LDAP / Active Directory, VMware, Nutanix, databases, network, Elasticsearch/OpenSearch/Graylog, Tempo/Jaeger, GitHub/GitLab, HolmesGPT adapter | This release |
+| 3e | Interactive Slack/Teams buttons (rate, mark fix applied) | Next |
 | 4 | Remediation: real GitHub PRs, ArgoCD tracking and post-deploy verification, Terraform plan + approval, Ansible/AWX, Jira/ServiceNow tickets | Planned |
 | E1-E6 | Engines: k8sgpt as a signal provider, HolmesGPT as deep investigation, behind our decision layer. See [ROADMAP.md](ROADMAP.md) | E1 done |
-| 3c | Two environments: Mac lab + live cluster from Windows (poll mode, read-only SA, live guardrails, doctor) | This release |
-| ★ | Tempo traces, Elasticsearch/Graylog, Helm chart + RBAC + Dockerfile + CI, 20+ scenarios, demo video | Planned |
+| 3c | Two environments: Mac lab + live cluster from Windows (poll mode, read-only SA, live guardrails, doctor) | Done |
+| ★ | CI, signed images, 20+ scenarios including infrastructure and database cases, demo video | Planned |
 
 ## Contributing and license
 

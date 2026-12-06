@@ -299,7 +299,13 @@ class Pipeline:
                                 result: RCAResult, candidates: list[Runbook], context_text: str) -> RCAResult:
         """Score the evidence, then decide whether a cloud second opinion is allowed and needed."""
         llm_category = _category(llm_answer.get("category")) if llm_answer else None
-        ev = assess(result.category, incident.signals, det, llm_category)
+        # Verified similar incidents with the same root cause are evidence too (RAG, knowledge.py).
+        same = [x for x in result.similar if x.get("category") == result.category.value]
+        worked = sum(int(x.get("worked", 0)) for x in same)
+        failed = sum(int(x.get("failed", 0)) for x in same)
+        ev = assess(result.category, incident.signals, det, llm_category,
+                    past_success_rate=worked / (worked + failed) if same and worked + failed else None,
+                    similar_incidents=len(same))
         result.evidence_score, result.confidence_reasons = ev.score, ev.reasons
 
         decision = decide(self.s.cloud, result, ev, incident.alert, incident.target)
