@@ -99,7 +99,7 @@ We do not write new collectors or our own agent for what these already cover.
 - [x] L4b: answer from memory without a model after verified successes; 24 h post-action verification (ADR 0005)
 - [x] L5 step 2: `scripts/train/` for mlx-lm (Mac) and Unsloth (GPU), train/valid split, GGUF + Ollama
       Modelfile, eval gate against the base model (`gate.py`)
-- [ ] L6: cloud usage rate per month next to accuracy in the UI
+- [x] L6: cloud usage rate per month next to accuracy in the UI (Reports, "Cloud use per month")
 
 ## Learning path (tied to phases)
 
