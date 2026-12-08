@@ -212,3 +212,290 @@
     log_lines:
       - "Error: getaddrinfo ENOTFOUND redis-master.cache.svc.cluster.local"
       - "    at GetAddrInfoReqWrap.onlookup [as oncomplete] (node:dns:107:26)"
+
+# --- below the pod: facts arrive as findings or traces (rules should solve these) ---
+- name: infra-esxi-host-disconnected
+  expected_category: infrastructure
+  expected_runbook: host-down
+  workload: billing-api
+  alert:
+    labels: {alertname: KubePodNotReady, namespace: finance, pod: billing-api-7c8d9b6f5a-z9x8c}
+    startsAt: "2026-11-18T10:00:00Z"
+  context:
+    containers:
+      - {name: api, image: "registry.local/billing-api:2.2.0", ready: false, restart_count: 0}
+    events:
+      - "Warning NodeNotReady Pod/billing-api-7c8d9b6f5a-z9x8c: Node is not ready"
+    findings:
+      - {source: vmware, kind: host_disconnected, weight: 0.9,
+         detail: "ESXi host esx-07.dc01 is disconnected from vCenter since 09:57; VM rke2-worker-4 runs on it"}
+
+- name: db-replication-lag-finding
+  expected_category: database
+  expected_runbook: db-replication-lag
+  workload: reporting-api
+  alert:
+    labels: {alertname: HighErrorRate, namespace: bi, deployment: reporting-api, severity: warning}
+    annotations: {summary: reporting-api returns stale data errors}
+    startsAt: "2026-11-18T10:00:00Z"
+  context:
+    containers:
+      - {name: api, image: "registry.local/reporting-api:1.8.0", ready: true, restart_count: 0}
+    log_lines:
+      - "WARN read replica returned rows older than 15 minutes, retrying on primary"
+    findings:
+      - {source: database, kind: db_replication_lag, weight: 0.8,
+         detail: "postgres replica reports-ro-1 is 1140 s behind the primary"}
+
+- name: network-dns-finding
+  expected_category: network
+  expected_runbook: network-dns
+  workload: checkout-web
+  alert:
+    labels: {alertname: HighErrorRate, namespace: shop, deployment: checkout-web, severity: critical}
+    startsAt: "2026-11-18T10:00:00Z"
+  context:
+    containers:
+      - {name: web, image: "registry.local/checkout-web:6.1.0", ready: true, restart_count: 0}
+    findings:
+      - {source: network, kind: dns_failures, weight: 0.8,
+         detail: "CoreDNS SERVFAIL rate 38% in the last 10 minutes; upstream 10.10.0.53 times out"}
+
+- name: dependency-trace-downstream
+  expected_category: dependency
+  expected_runbook: dependency-traces
+  workload: cart-api
+  alert:
+    labels: {alertname: HighErrorRate, namespace: shop, deployment: cart-api, severity: critical}
+    startsAt: "2026-11-18T10:00:00Z"
+  context:
+    containers:
+      - {name: api, image: "registry.local/cart-api:3.3.0", ready: true, restart_count: 0}
+    traces:
+      - {source: tempo, service: cart-api, operation: "POST /cart/checkout", error_spans: 212, total: 260,
+         downstream: pricing-svc, sample: "pricing-svc GET /price 500 internal error"}
+
+- name: db-lock-waits-finding
+  expected_category: database
+  expected_runbook: db-locks
+  workload: ledger-api
+  alert:
+    labels: {alertname: HighRequestLatency, namespace: core, deployment: ledger-api}
+    annotations: {summary: p99 latency above 2s}
+    startsAt: "2026-11-18T10:00:00Z"
+  context:
+    containers:
+      - {name: api, image: "registry.local/ledger-api:5.2.0", ready: true, restart_count: 0}
+    findings:
+      - {source: database, kind: db_lock_waits, weight: 0.8,
+         detail: "41 sessions waiting on a row lock held by pid 18822 (UPDATE accounts ...) for 312 s"}
+
+# --- no clear rule-based signal: the model has to read the evidence ---
+- name: oom-jvm-heap
+  expected_category: oom
+  expected_runbook: oom-increase-memory
+  workload: pricing-engine
+  alert:
+    labels: {alertname: KubePodCrashLooping, namespace: shop, pod: pricing-engine-6d7c8b9f4a-k1l2m, container: engine}
+    startsAt: "2026-11-18T10:00:00Z"
+  context:
+    containers:
+      - {name: engine, image: "registry.local/pricing-engine:4.1.0", ready: false, restart_count: 6,
+         waiting_reason: CrashLoopBackOff, last_terminated_reason: Error, last_exit_code: 1, memory_limit: 1Gi}
+    log_lines:
+      - "INFO loading price matrix for 2.4M SKUs"
+      - "Exception in thread \"main\" java.lang.OutOfMemoryError: Java heap space"
+      - "    at java.base/java.util.HashMap.resize(HashMap.java:702)"
+    metrics:
+      - {name: memory_usage_vs_limit, query: "", last: 0.71, max: 0.88, min: 0.2, unit: ratio}
+
+- name: bad-deploy-js-typeerror
+  expected_category: bad_deploy
+  expected_runbook: bad-deploy-rollback
+  workload: profile-api
+  alert:
+    labels: {alertname: HighErrorRate, namespace: web, deployment: profile-api, severity: critical}
+    annotations: {summary: 5xx ratio above 20%}
+    startsAt: "2026-11-18T10:00:00Z"
+  context:
+    containers:
+      - {name: api, image: "registry.local/profile-api:7.0.0", ready: true, restart_count: 0}
+    log_lines:
+      - "TypeError: Cannot read properties of undefined (reading 'avatarUrl')"
+      - "    at serializeProfile (/app/dist/profile.js:88:31)"
+      - "GET /v2/profile/1932 500 4ms"
+    changes:
+      - {at: "2026-11-17T08:00:00Z", source: k8s-rollout, revision: "11", image: "registry.local/profile-api:6.9.2",
+         description: "ReplicaSet profile-api-5f6d7c8b9a revision 11 image=registry.local/profile-api:6.9.2"}
+      - {at: "2026-11-18T09:54:00Z", source: k8s-rollout, revision: "12", image: "registry.local/profile-api:7.0.0",
+         description: "ReplicaSet profile-api-6a7b8c9d0e revision 12 image=registry.local/profile-api:7.0.0"}
+
+- name: config-invalid-enum
+  expected_category: config_error
+  expected_runbook: config-error
+  workload: mailer
+  alert:
+    labels: {alertname: KubePodCrashLooping, namespace: web, pod: mailer-7b8c9d6e5f-p0o9i, container: mailer}
+    startsAt: "2026-11-18T10:00:00Z"
+  context:
+    containers:
+      - {name: mailer, image: "registry.local/mailer:1.12.0", ready: false, restart_count: 5,
+         waiting_reason: CrashLoopBackOff, last_terminated_reason: Error, last_exit_code: 2}
+    log_lines:
+      - "mailer 1.12.0"
+      - "invalid value \"verbose\" for LOG_LEVEL: must be one of debug, info, warn, error"
+    changes:
+      - {at: "2026-11-18T09:50:00Z", source: git, revision: "9f8e7d6c5b",
+         description: "commit 9f8e7d6c5b: more logging for mailer (ConfigMap mailer-env LOG_LEVEL=verbose)"}
+
+- name: dependency-kafka-metadata
+  expected_category: dependency
+  expected_runbook: dependency-down
+  workload: order-events
+  alert:
+    labels: {alertname: KubePodCrashLooping, namespace: shop, pod: order-events-5c6d7e8f9a-u7y6t, container: consumer}
+    startsAt: "2026-11-18T10:00:00Z"
+  context:
+    containers:
+      - {name: consumer, image: "registry.local/order-events:2.0.4", ready: false, restart_count: 4,
+         waiting_reason: CrashLoopBackOff, last_terminated_reason: Error, last_exit_code: 1}
+    log_lines:
+      - "org.apache.kafka.common.errors.TimeoutException: Topic orders not present in metadata after 60000 ms."
+      - "Connection to node -1 (kafka-bootstrap.streaming.svc/10.96.12.40:9092) could not be established. Broker may not be available."
+
+- name: dependency-upstream-503
+  expected_category: dependency
+  expected_runbook: dependency-down
+  workload: checkout-api
+  alert:
+    labels: {alertname: HighErrorRate, namespace: demo, deployment: checkout-api, severity: critical}
+    startsAt: "2026-11-18T10:00:00Z"
+  context:
+    containers:
+      - {name: app, image: "python:3.12-alpine", ready: true, restart_count: 0}
+    log_lines:
+      - "ERROR upstream payments-api.payments.svc returned 503 Service Unavailable"
+      - "ERROR upstream payments-api.payments.svc returned 503 Service Unavailable"
+      - "POST /checkout 502 31ms"
+
+- name: database-deadlock-logs
+  expected_category: database
+  expected_runbook: db-locks
+  workload: inventory-svc
+  alert:
+    labels: {alertname: HighErrorRate, namespace: demo, deployment: inventory-svc, severity: warning}
+    startsAt: "2026-11-18T10:00:00Z"
+  context:
+    containers:
+      - {name: web, image: "registry.local/inventory-svc:3.0.1", ready: true, restart_count: 0}
+    log_lines:
+      - "ERROR: deadlock detected"
+      - "DETAIL: Process 4211 waits for ShareLock on transaction 99812; blocked by process 4302."
+      - "ERROR could not reserve stock for order 77120: canceling statement due to lock timeout"
+
+- name: database-too-many-clients
+  expected_category: database
+  expected_runbook: db-connections
+  workload: orders-api
+  alert:
+    labels: {alertname: HighErrorRate, namespace: shop, deployment: orders-api, severity: critical}
+    startsAt: "2026-11-18T10:00:00Z"
+  context:
+    containers:
+      - {name: api, image: "registry.local/orders-api:3.1.0", ready: true, restart_count: 0}
+    log_lines:
+      - "FATAL: sorry, too many clients already"
+      - "ERROR pool: could not acquire connection within 5000 ms (active=50, max=50)"
+
+- name: network-policy-default-deny
+  expected_category: network
+  expected_runbook: network-errors
+  workload: payments-api
+  alert:
+    labels: {alertname: HighErrorRate, namespace: payments, deployment: payments-api, severity: critical}
+    startsAt: "2026-11-18T10:00:00Z"
+  context:
+    containers:
+      - {name: api, image: "registry.local/payments-api:8.4.0", ready: true, restart_count: 0}
+    log_lines:
+      - "ERROR call fraud-scorer.risk.svc:8080 failed: dial tcp 10.96.77.3:8080: i/o timeout"
+      - "ERROR call fraud-scorer.risk.svc:8080 failed: dial tcp 10.96.77.3:8080: i/o timeout"
+    changes:
+      - {at: "2026-11-18T09:56:00Z", source: git, revision: "3c4d5e6f7a",
+         description: "commit 3c4d5e6f7a: add default-deny egress NetworkPolicy in namespace payments"}
+
+- name: disk-ephemeral-eviction
+  expected_category: disk_full
+  expected_runbook: disk-full
+  workload: thumbnailer
+  alert:
+    labels: {alertname: KubePodNotReady, namespace: media, pod: thumbnailer-6e7f8a9b0c-r5t6y}
+    startsAt: "2026-11-18T10:00:00Z"
+  context:
+    containers:
+      - {name: worker, image: "registry.local/thumbnailer:0.9.3", ready: false, restart_count: 0}
+    events:
+      - "Warning Evicted Pod/thumbnailer-6e7f8a9b0c-r5t6y: Pod ephemeral local storage usage exceeds the total limit of containers 2Gi."
+
+- name: probe-wrong-port
+  expected_category: probe_failure
+  expected_runbook: probe-failure
+  workload: catalog-api
+  alert:
+    labels: {alertname: KubePodCrashLooping, namespace: shop, pod: catalog-api-5a6b7c8d9e-q2w3e, container: api}
+    startsAt: "2026-11-18T10:00:00Z"
+  context:
+    containers:
+      - {name: api, image: "registry.local/catalog-api:2.7.0", ready: false, restart_count: 8,
+         waiting_reason: CrashLoopBackOff, last_terminated_reason: Completed, last_exit_code: 143}
+    events:
+      - "Warning Unhealthy Pod/catalog-api-5a6b7c8d9e-q2w3e: Liveness probe failed: dial tcp 10.244.1.12:8081: connect: connection refused (x30)"
+      - "Normal Killing Pod/catalog-api-5a6b7c8d9e-q2w3e: Container api failed liveness probe, will be restarted"
+    log_lines:
+      - "INFO catalog-api listening on :8080"
+
+- name: infra-node-notready-events
+  expected_category: infrastructure
+  expected_runbook: host-down
+  workload: search-api
+  alert:
+    labels: {alertname: KubeDeploymentReplicasMismatch, namespace: shop, deployment: search-api}
+    startsAt: "2026-11-18T10:00:00Z"
+  context:
+    containers:
+      - {name: api, image: "registry.local/search-api:4.0.2", ready: false, restart_count: 0}
+    events:
+      - "Warning NodeNotReady Node/rke2-worker-2: Node rke2-worker-2 status is now: NodeNotReady"
+      - "Normal TaintManagerEviction Pod/search-api-7f6d5c8b9a-r4e5w: Marking for deletion Pod shop/search-api-7f6d5c8b9a-r4e5w"
+
+- name: unknown-cpu-throttling
+  expected_category: unknown
+  expected_runbook: null
+  workload: recommender
+  alert:
+    labels: {alertname: HighRequestLatency, namespace: shop, deployment: recommender}
+    annotations: {summary: p99 latency above 800ms}
+    startsAt: "2026-11-18T10:00:00Z"
+  context:
+    containers:
+      - {name: api, image: "registry.local/recommender:1.3.0", ready: true, restart_count: 0}
+    metrics:
+      - {name: cpu_throttled_ratio, query: "", last: 0.62, max: 0.81, min: 0.05, unit: ratio}
+    log_lines:
+      - "INFO GET /recommendations 200 910ms"
+
+- name: unknown-business-validation
+  expected_category: unknown
+  expected_runbook: null
+  workload: invoice-batch
+  alert:
+    labels: {alertname: KubeJobFailed, namespace: finance, job_name: invoice-batch-29112026}
+    startsAt: "2026-11-18T10:00:00Z"
+  context:
+    containers:
+      - {name: batch, image: "registry.local/invoice-batch:3.0.0", ready: false, restart_count: 0,
+         last_terminated_reason: Error, last_exit_code: 3}
+    log_lines:
+      - "INFO read 18233 invoices from staging table"
+      - "ERROR validation failed: 3 invoices have a negative total (ids 88121, 88130, 88177)"
+      - "INFO batch aborted, nothing written"

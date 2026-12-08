@@ -193,3 +193,8 @@ details.sec[open] > summary::before { transform: rotate(90deg); }
 details.sec > summary .muted { font-weight: 400; }
 details.sec[open] { padding-bottom: 14px; }
 .stack > details.sec + details.sec { margin-top: 8px; }
+select.lang { padding: 3px 6px; font-size: 12px; font-weight: 600; }
+
+/* A card a chat link pointed at (?do=rate / ?do=applied). */
+.card.flash { animation: flash 2.4s ease-out 1; }
+@keyframes flash { 0% { box-shadow: 0 0 0 3px var(--accent); } 100% { box-shadow: 0 0 0 0 transparent; } }

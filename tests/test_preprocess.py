@@ -10,8 +10,11 @@ from aiops_copilot.pipeline import Pipeline
 from aiops_copilot.preprocess import render_context, summarize_logs
 from eval.run_eval import load_fixtures
 
-# Cases the rules are expected to miss (the LLM has to read the logs).
-RULE_GAPS = {"config-yaml-parse-error", "dependency-dns-enotfound"}
+# Cases the rules are expected to miss (the LLM has to read the logs). network-policy-default-deny is a case
+# the rules get wrong (dependency instead of network): the model must not follow them blindly.
+RULE_GAPS = {"config-yaml-parse-error", "dependency-dns-enotfound", "oom-jvm-heap", "bad-deploy-js-typeerror",
+             "config-invalid-enum", "dependency-kafka-metadata", "dependency-upstream-503", "database-deadlock-logs",
+             "database-too-many-clients", "network-policy-default-deny", "infra-node-notready-events"}
 
 
 @pytest.mark.parametrize("case", load_fixtures(), ids=lambda c: c["name"])
@@ -21,7 +24,7 @@ def test_rules_baseline(case, settings, runbooks):
     incident = asyncio.run(pipeline.run(Alert.model_validate(case["alert"])))
     got = incident.analysis.category.value
     if case["name"] in RULE_GAPS:
-        assert got == "unknown"
+        assert got != case["expected_category"]
     else:
         assert got == case["expected_category"]
         assert incident.analysis.runbook_id == case.get("expected_runbook")

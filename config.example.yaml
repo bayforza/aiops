@@ -128,8 +128,11 @@ notify:
 # incidents its filters match. Secrets are named by *_env.
 notifications: []
 #  - {name: ops-slack, kind: slack, url_env: AIOPS_SLACK_WEBHOOK_URL}
-#  - {name: ops-slack-bot, kind: slack, token_env: AIOPS_SLACK_BOT_TOKEN, channel: "#ops-alerts"}
+#  - {name: ops-slack-bot, kind: slack, token_env: AIOPS_SLACK_BOT_TOKEN, channel: "#ops-alerts",
+#     interactive: true, signing_secret_env: AIOPS_SLACK_SIGNING_SECRET}   # buttons: docs/notifications.md#buttons
 #  - {name: sre-teams, kind: teams, url_env: AIOPS_TEAMS_WORKFLOW_URL, severities: [critical, warning]}
+#  - {name: teams-bot, kind: teams_bot, channel: "19:...@thread.tacv2", token_env: AIOPS_TEAMS_BOT_SECRET,
+#     bot: {app_id: <Microsoft App ID>, tenant_id: <Entra tenant id>}}   # buttons in Teams: docs/notifications.md#teams-bot
 #  - {name: irm, kind: grafana_irm, url_env: AIOPS_IRM_WEBHOOK_URL}
 #  - {name: pagerduty, kind: pagerduty, token_env: AIOPS_PD_ROUTING_KEY, severities: [critical]}
 #  - {name: opsgenie, kind: opsgenie, token_env: AIOPS_OPSGENIE_KEY, url: https://api.eu.opsgenie.com}
@@ -152,7 +155,12 @@ notifications: []
 
 # Pluggable engines (docs/adr/0001-hybrid-engines.md, ROADMAP.md).
 signals:
-  providers: [rules]       # next: k8sgpt (E2)
+  providers: [rules]       # add k8sgpt to also use its analyzers (needs the k8sgpt binary, docs/k8sgpt.md)
+  k8sgpt:
+    binary: k8sgpt
+    filters: [Pod, Deployment, ReplicaSet, Service, PersistentVolumeClaim, Node, Ingress]
+    timeout_s: 25
+    max_unmapped: 5
 investigation:
   escalation: null         # holmesgpt (docs/holmesgpt.md); only when still uncertain and no strong rule decided
   escalate_below: 0.6      # on min(confidence, evidence score)

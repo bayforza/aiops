@@ -3,7 +3,8 @@
 > Updated 2026-11-30. Decision record: [docs/adr/0001-hybrid-engines.md](docs/adr/0001-hybrid-engines.md).
 > This plan runs next to the weekly product roadmap in the README.
 > Rule: a feature is merged only if the eval shows a measurable gain and no new harm.
-> Autonomy stays at level 1: open PRs, never merge, never execute.
+> Default autonomy is level 1: open PRs, never merge. Level 2+ (ADR 0007) runs approved actions through a
+> delivery system (Argo CD, Flux, AWX, CI); the copilot itself never runs `kubectl apply/exec`.
 
 ## Architecture
 
@@ -32,6 +33,7 @@ Alertmanager ─▶ Collectors (K8s, Prometheus, Loki, Git)                  rea
                     │
                     ▼
             Approved runbook ─▶ code-generated patch ─▶ GitOps PR ─▶ human approval
+                    │                       or approved action (Argo CD / Flux / AWX / CI, level 2+)
                     │
                     └─▶ hash-chained audit · notification · UI · ITSM
 ```
@@ -48,7 +50,7 @@ We do not write new collectors or our own agent for what these already cover.
 | Phase | Scope | Learning | Output |
 |---|---|---|---|
 | **E1** | **Engine core** (this release) | LLM basics, structured output, eval | `SignalProvider` and `Investigator` interfaces, escalation rule with data residency check, JSON schema output, contribution/harm eval, ADR |
-| E2 | k8sgpt signal provider | k8sgpt analyzers, MCP | `k8sgpt analyze -o json` → `Signal`; fixtures with recorded k8sgpt output; rules vs rules+k8sgpt eval |
+| E2 | k8sgpt signal provider (provider done, docs/k8sgpt.md) | k8sgpt analyzers, MCP | `k8sgpt analyze -o json` → `Signal`; fixtures with recorded k8sgpt output; rules vs rules+k8sgpt eval |
 | E3 | HolmesGPT escalation (adapter done, docs/holmesgpt.md) | Agent loops, tool use, LiteLLM | HolmesGPT HTTP adapter, read-only RBAC, answer mapped to our schema, three-engine comparison table |
 | E4 | Security and observability | OWASP LLM Top 10, OTel GenAI | Prompt injection fixtures, log text marked as data, Langfuse/OTel traces per engine |
 | E5 | Packaging (Helm chart with Ollama and pgvector done, ADR 0006) | vLLM, llama.cpp, quantization, GPU on K8s | One Helm chart (copilot + k8sgpt + HolmesGPT + llama.cpp/vLLM), offline images, model × hardware benchmark |
@@ -65,16 +67,33 @@ We do not write new collectors or our own agent for what these already cover.
       runbook as enums; `json_object` fallback
 - [x] Eval: contribution, harm and a confusion matrix against the rules-only baseline
 - [x] ADR 0001
-- [ ] Verify json_schema with Ollama, llama.cpp and vLLM on a real model (`make eval`)
-- [ ] Grow fixtures from 12 to 30, weighted towards cases the rules cannot solve
-- [ ] Eval table for three models: `qwen2.5:7b-instruct`, `qwen2.5:3b-instruct`, one llama or gemma
+- [x] json_schema verified with Ollama on qwen2.5 3b and 7b (every answer parsed); llama.cpp and vLLM still open
+- [x] Fixtures grown from 12 to 30: 11 rule gaps, one case the rules get wrong, findings and traces
+- [x] Category definitions in the prompt, with "prefer unknown over a guess" (measured below)
+- [ ] Third model in the table (one llama or gemma)
+
+Eval on 30 cases, Ollama on an M1 Pro (16 GB), `python -m eval.run_eval` (2026-12-08). Rules alone: 63.3%.
+
+| Model | Prompt | Category | Runbook | Contribution | Harm | Median / max s |
+|---|---|---|---|---|---|---|
+| qwen2.5:3b-instruct | category names only | 70.0% | 66.7% | 5 | 3 | 3.5 / 6.4 |
+| qwen2.5:3b-instruct | with definitions | 80.0% | 73.3% | 5 | 0 | 2.8 / 6.4 |
+| qwen2.5:7b-instruct | category names only | 73.3% | 70.0% | 5 | 2 | 6.1 / 11.7 |
+| qwen2.5:7b-instruct | with definitions | 83.3% | 76.7% | 7 | 1 | 5.1 / 13.8 |
+
+Harm came from the "unknown" cases (latency or CPU only, a data validation error): the models guessed a
+category. Still wrong for both: connection or DNS errors to a dependency read as `bad_deploy`, "too many
+clients" read as `bad_deploy`, and a NetworkPolicy change read as `dependency` (the rules say that too).
 
 ### E2: k8sgpt signal provider
 
-- `providers/k8sgpt.py`: `k8sgpt analyze --namespace <ns> --filter Pod,Deployment,... -o json`, no `--explain`
-- `results[].error[].Text` → `Signal(source="k8sgpt")`; known texts map to our signal kinds, the rest become
-  `k8sgpt_finding` context for the model
-- Recorded k8sgpt output in fixtures; eval rules vs rules+k8sgpt
+- [x] `providers/k8sgpt.py`: `k8sgpt analyze --namespace <ns> --filter Pod,Deployment,... -o json`, no `--explain`
+      (docs/k8sgpt.md)
+- [x] `results[].error[].Text` → `Signal(source="k8sgpt")`; known texts map to our signal kinds, the rest become
+      one `k8sgpt_finding` signal for the model; only results about the alert's workload, pod or node
+- [x] Recorded k8sgpt output in `tests/fixtures/k8sgpt-demo.json`; optional binary in the image
+      (`--build-arg K8SGPT_VERSION`)
+- [ ] Eval on the lab scenarios: rules vs rules+k8sgpt, then decide the default
 - Later: the same over `k8sgpt serve --mcp`
 
 ### E3: HolmesGPT escalation
@@ -99,7 +118,7 @@ We do not write new collectors or our own agent for what these already cover.
 - [x] L4b: answer from memory without a model after verified successes; 24 h post-action verification (ADR 0005)
 - [x] L5 step 2: `scripts/train/` for mlx-lm (Mac) and Unsloth (GPU), train/valid split, GGUF + Ollama
       Modelfile, eval gate against the base model (`gate.py`)
-- [ ] L6: cloud usage rate per month next to accuracy in the UI
+- [x] L6: cloud usage rate per month next to accuracy in the UI (Reports, "Cloud use per month")
 
 ## Learning path (tied to phases)
 

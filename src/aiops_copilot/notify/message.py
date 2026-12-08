@@ -32,6 +32,7 @@ class Message:
     url: str | None = None  # the incident in the copilot UI
     facts: list[tuple[str, str]] = field(default_factory=list)
     context: dict[str, Any] = field(default_factory=dict)  # for webhook templates
+    incident_id: str | None = None  # buttons (slack, teams) act on this incident
 
     @property
     def resolved(self) -> bool:
@@ -95,7 +96,7 @@ def render(event: str, incident: Incident, ui_url: str | None = None, action: Ac
              ("Source", alert.labels.get(SOURCE_LABEL, "alertmanager")), ("Incident", incident.id)]
     dedup = f"aiops-copilot:{incident.group_id or incident.id}"
     msg = Message(event=event, title=title, text="\n".join(lines), severity=severity, status=status,
-                  dedup_key=dedup, url=url, facts=facts)
+                  dedup_key=dedup, url=url, facts=facts, incident_id=incident.id)
     msg.context = {
         "event": event, "title": title, "text": msg.text, "severity": severity, "status": status, "url": url,
         "dedup_key": dedup, "incident": incident.model_dump(mode="json"), "alert": alert.model_dump(mode="json"),

@@ -2,6 +2,8 @@
 "use strict";
 
 const $app = document.getElementById("app");
+// Translations (i18n.js): rendered text is translated in place; t() is for fragments with markup inside.
+const t = (key, vars = {}, fallback = "") => (window.I18N ? window.I18N.t(key, vars, fallback) : fallback || key);
 const state = { info: null, filters: { status: "", category: "", q: "" }, timer: null };
 
 // ---------- helpers ----------
@@ -175,6 +177,10 @@ async function viewReports() {
         <p class="muted">Average confidence the copilot reported, grouped by how operators rated the root cause. A well calibrated copilot is confident when right and unsure when wrong.</p>
         <table><tbody>${["correct", "partial", "wrong"].map((k) => `<tr><td>${voteBadge(k)}</td><td class="num">${meter(s.confidence_by_vote[k])}</td></tr>`).join("")}</tbody></table>
       </div>
+      <div class="card"><h2>Cloud use per month</h2>
+        <p class="muted">The goal: the cloud is asked less every month while root cause accuracy holds.</p>
+        ${monthTable(s.per_month || [])}
+      </div>
       <div class="card"><h2>Local or cloud</h2>
         <table><tbody>
           <tr><td>Answered locally</td><td class="num">${s.routes.local || 0}</td></tr>
@@ -185,6 +191,15 @@ async function viewReports() {
         </tbody></table>
       </div>
     </div>`;
+}
+
+function monthTable(rows) {
+  if (!rows.length) return '<div class="empty">No incidents yet</div>';
+  return `<div class="tablewrap"><table><thead><tr><th>Month</th><th class="num">Incidents</th><th class="num">Cloud asked</th><th class="num">Local model</th><th class="num">No model</th><th class="num">Root cause accuracy</th></tr></thead><tbody>
+    ${rows.map((r) => `<tr><td class="mono">${esc(r.month)}</td><td class="num">${r.incidents}</td>
+      <td class="num" title="${r.cloud_calls} calls">${pct(r.cloud_rate)}</td><td class="num">${pct(r.local_model_rate)}</td>
+      <td class="num">${pct(r.no_model_rate)}</td><td class="num" title="${esc(accHint(r.root_cause))}">${meter(r.root_cause.accuracy)}</td></tr>`).join("")}
+  </tbody></table></div>`;
 }
 
 function answererTable(rows) {
@@ -370,6 +385,15 @@ async function viewIncident(id) {
     } catch (err) { toast(`Failed: ${err.message}`); }
     viewIncident(id);
   });
+  // Links from Teams (and other chat cards) open the incident at the rating or the "fix applied" box.
+  const want = (location.hash.split("?do=")[1] || "").split("&")[0];
+  const target = want === "rate" ? document.getElementById("fb") : want === "applied" ? document.getElementById("applied") : null;
+  if (target) {
+    const card = target.closest(".card") || target;
+    card.scrollIntoView({ behavior: "smooth", block: "center" });
+    card.classList.add("flash");
+    if (want === "applied") document.getElementById("appliedNote").focus();
+  }
   const ap = document.getElementById("applied");
   if (ap) ap.onclick = async () => {
     const note = document.getElementById("appliedNote").value || "";
@@ -432,7 +456,7 @@ function verificationBlock(v, info) {
       <button class="btn primary" id="applied" style="margin-top:8px">Fix applied, start watching</button>`;
   }
   const learned = v.learned ? `<p class="muted">Learned: worked ${v.learned.worked}× · failed ${v.learned.failed}× · ${v.learned.trusted ? "answered from memory from now on" : "not trusted yet"}</p>` : "";
-  return `<p>${badge(v.status, `b-${v.status}`)} applied ${when(v.applied_at)} by ${esc(v.applied_by)} (${esc(v.source)})</p>
+  return `<p>${badge(v.status, `b-${v.status}`)} <span>applied</span> ${when(v.applied_at)} <span>by</span> ${esc(v.applied_by)} (${esc(v.source)})</p>
     ${v.status === "watching" ? `<p class="muted">Watching until ${esc(new Date(v.until).toLocaleString())}; ${(v.checks || []).length} checks without recurrence.</p>` : `<p>${esc(v.reason || "")}</p>`}
     ${v.note ? `<p class="muted">${esc(v.note)}</p>` : ""}${learned}`;
 }
@@ -454,7 +478,7 @@ function actionPlan(inc, info) {
   if (!plan.length) return "";
   const waiting = plan.some((x) => x.status === "awaiting_approval");
   return `<div class="card"><h2>Actions</h2>
-    <p class="muted">From runbook <span class="chip">${esc(plan[0].runbook_id || "–")}</span>. Steps run in order through the configured tools; a failing step stops the rest.</p>
+    <p class="muted">${t("plan_from", { runbook: esc(plan[0].runbook_id || "–") }, 'From runbook <span class="chip">{runbook}</span>. Steps run in order through the configured tools; a failing step stops the rest.')}</p>
     <table><thead><tr><th>#</th><th>Action</th><th>Parameters</th><th>State</th><th>Decided</th><th>Result</th></tr></thead><tbody>
       ${plan.map((x) => `<tr><td>${esc(x.id)}</td><td><strong>${esc(x.action)}</strong> <span class="chip">${esc(x.kind)}</span></td>
         <td>${Object.entries(x.params || {}).map(([k, v]) => `<span class="chip">${esc(k)}=${esc(typeof v === "object" ? JSON.stringify(v) : v)}</span>`).join("")}</td>
@@ -466,7 +490,7 @@ function actionPlan(inc, info) {
       <input type="text" id="planNote" placeholder="Note for the audit log (optional)" style="flex:1">
       <button class="btn" data-plan="reject">Reject</button>
       <button class="btn primary" data-plan="approve">Approve and run</button></div>
-      <p class="muted">Needs the ${esc((info && info.approver_role) || "operator")} role. Every decision is in the audit log.</p>` : ""}
+      <p class="muted">${t("plan_role", { role: esc((info && info.approver_role) || "operator") }, "Needs the {role} role. Every decision is in the audit log.")}</p>` : ""}
   </div>`;
 }
 
@@ -502,7 +526,7 @@ const short = (t, n = 160) => (t && t.length > n ? `<span title="${esc(t)}">${es
 const chips = (xs) => (xs && xs.length ? xs.map((x) => `<span class="chip">${esc(x)}</span>`).join("") : dash);
 const kvChips = (o) => (o && Object.keys(o).length ? Object.entries(o).map(([k, v]) => `<span class="chip">${esc(k)}=${esc(typeof v === "object" ? JSON.stringify(v) : v)}</span>`).join("") : dash);
 const creds = (cs) => (cs && cs.length ? cs.map((c) => `<span class="chip" title="${c.set ? "set" : "not set in the pod"}"><span class="dot ${c.set ? "ok" : "bad"}"></span>${esc(c.env)}</span>`).join("") : '<span class="muted">none</span>');
-const valuesNote = (path, doc) => `<div class="note">Configured in the Helm values under <code>${esc(path)}</code> (see <code>${esc(doc)}</code>). Change them there and run <code>helm upgrade</code>; this page only shows them. Secrets stay in the Secret: only the variable names are shown, with a green dot when the pod has them.</div>`;
+const valuesNote = (path, doc) => `<div class="note">${t("note_values", { path: esc(path), doc: esc(doc) }, "Configured in the Helm values under <code>{path}</code> (see <code>{doc}</code>). Change them there and run <code>helm upgrade</code>; this page only shows them. Secrets stay in the Secret: only the variable names are shown, with a green dot when the pod has them.")}</div>`;
 const stateDot = (bad, warn) => `<span class="dot ${bad ? "bad" : warn ? "warn" : "ok"}"></span>`;
 
 async function viewInputs() {
@@ -560,7 +584,7 @@ async function viewActions() {
       ${kpi("Auto-approved steps", p.auto_approve.length, p.auto_approve.length ? p.auto_approve.map(esc).join(", ") : "none: every step waits")}
       ${kpi("Verify after actions", p.verify_after_actions ? "yes" : "no", p.environment === "live" ? `live: actions ${p.allow_actions ? "allowed" : "not allowed"}` : "lab environment")}
     </div>
-    ${p.autonomy_level < 2 ? `<div class="note">Actions only run from autonomy level 2 (<code>policy.autonomy_level</code>). At this level they are listed but never planned.</div>` : ""}
+    ${p.autonomy_level < 2 ? `<div class="note">${t("note_level", {}, "Actions only run from autonomy level 2 (<code>policy.autonomy_level</code>). At this level they are listed but never planned.")}</div>` : ""}
     <div class="cards">${v.actions.map((a) => {
       const runs = a.runs || {};
       const total = Object.values(runs).reduce((n, x) => n + x, 0);

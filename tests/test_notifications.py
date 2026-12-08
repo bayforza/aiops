@@ -260,6 +260,83 @@ def test_pipeline_notifies_with_audit(settings, runbooks):
     assert any(e["event"] == "notify" and e["data"].get("on") == "incident.opened" for e in audit.events(inc.id))
 
 
+# --- buttons (docs/notifications.md#buttons) ---
+
+def test_interactive_slack_needs_a_signing_secret():
+    with pytest.raises(ValueError):
+        cfg(kind="slack", url_env="X", interactive=True)
+    assert cfg(kind="teams", url="https://x", interactive=True).interactive
+
+
+@respx.mock
+def test_slack_and_teams_buttons():
+    hook = respx.post("https://hooks.slack.com/services/T/B/x").mock(return_value=httpx.Response(200, text="ok"))
+    teams = respx.post("https://teams.example/wf").mock(return_value=httpx.Response(202))
+    h = hub(cfg(name="s", kind="slack", url="https://hooks.slack.com/services/T/B/x", interactive=True,
+                signing_secret_env="SLACK_SIGNING"),
+            cfg(name="t", kind="teams", url="https://teams.example/wf", interactive=True))
+    run(h.publish("incident.opened", incident()))
+    actions = json.loads(hook.calls[0].request.content)["blocks"][-1]["elements"]
+    assert [a["action_id"] for a in actions] == ["aiops_rate_correct", "aiops_rate_partial", "aiops_rate_wrong",
+                                                 "aiops_applied", "aiops_open"]
+    assert actions[0]["value"] == "20261208-100000-abc123"
+    card = json.loads(teams.calls[0].request.content)["attachments"][0]["content"]
+    urls = [a["url"] for a in card["actions"]]
+    assert urls[1].endswith("abc123?do=rate") and urls[2].endswith("abc123?do=applied")
+    # A resolved incident can still be rated, but "fix applied" is gone.
+    run(h.publish("incident.resolved", incident()))
+    ids = [a.get("action_id") for a in json.loads(hook.calls[1].request.content)["blocks"][-1]["elements"]]
+    assert "aiops_rate_wrong" in ids and "aiops_applied" not in ids
+
+
+def _slack_post(client, secret, payload, ts=None, sig=None):
+    import hashlib
+    import hmac
+    from urllib.parse import urlencode
+
+    body = urlencode({"payload": json.dumps(payload)}).encode()
+    ts = ts or str(int(time.time()))
+    good = "v0=" + hmac.new(secret.encode(), b"v0:" + ts.encode() + b":" + body, hashlib.sha256).hexdigest()
+    return client.post("/slack/interactions", content=body, headers={
+        "content-type": "application/x-www-form-urlencoded", "x-slack-request-timestamp": ts,
+        "x-slack-signature": sig or good})
+
+
+@respx.mock
+def test_slack_clicks_rate_and_start_verification(settings, runbooks, monkeypatch):
+    from aiops_copilot.pipeline import Pipeline
+    from aiops_copilot.server import create_app
+    from aiops_copilot.store import Store
+    from aiops_copilot.verify import Verifier
+
+    monkeypatch.setenv("SLACK_SIGNING", "s3cret")
+    reply = respx.post("https://hooks.slack.com/actions/T/1/x").mock(return_value=httpx.Response(200))
+    ch = cfg(name="s", kind="slack", url="https://hooks.slack.com/services/T/B/x", interactive=True,
+             signing_secret_env="SLACK_SIGNING")
+    s = settings.model_copy(update={"notifications": [ch]})
+    pipe = Pipeline(s, [], runbooks)
+    store = Store(":memory:")
+    store.save_incident(incident())
+    client = TestClient(create_app(pipe, store=store, verifier=Verifier(s.verification, store)))
+    iid = "20261208-100000-abc123"
+    click = {"type": "block_actions", "user": {"id": "U1", "username": "ayse"},
+             "response_url": "https://hooks.slack.com/actions/T/1/x",
+             "actions": [{"action_id": "aiops_rate_wrong", "value": iid}, {"action_id": "aiops_applied", "value": iid}]}
+    with client:
+        assert _slack_post(client, "wrong-secret", click).status_code == 401
+        assert _slack_post(client, "s3cret", click, ts=str(int(time.time()) - 600)).status_code == 401
+        r = _slack_post(client, "s3cret", click)
+        assert r.status_code == 200 and len(r.json()["done"]) == 2
+        for _ in range(50):
+            if reply.calls:
+                break
+            time.sleep(0.02)
+    assert store.feedback(iid)[0]["root_cause"] == "wrong" and store.feedback(iid)[0]["author"] == "slack:ayse"
+    v = store.get_incident(iid).verification
+    assert v["status"] == "watching" and v["applied_by"] == "slack:ayse" and v["source"] == "slack"
+    assert json.loads(reply.calls[0].request.content)["response_type"] == "ephemeral"
+
+
 # --- tickets (docs/notifications.md#jira-and-servicenow) ---
 
 def test_ticket_config_validation():

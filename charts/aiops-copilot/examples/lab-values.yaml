@@ -28,7 +28,7 @@ config:
   prometheus:
     url: http://kps-kube-prometheus-stack-prometheus.monitoring.svc:9090
   loki:
-    url: http://loki-gateway.monitoring.svc
+    url: http://loki.monitoring.svc:3100   # the lab Loki is single-binary, no gateway
   llm:
     model: qwen2.5:3b-instruct
     timeout_s: 300
