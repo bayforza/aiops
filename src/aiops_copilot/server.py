@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import __version__
+from . import __version__, integrations
 from .auth import COOKIE, Authenticator, AuthError, User
 from .correlate import Correlator
 from .inputs import InputError, InputHub
@@ -73,6 +73,7 @@ def summary(inc: Incident, vote: dict[str, Any] | None) -> dict[str, Any]:
         "total_ms": inc.timings_ms.get("total"), "vote": vote,
         "group_id": inc.group_id, "verification": (inc.verification or {}).get("status"),
         "memory": bool(a.memory),
+        "waiting": any(st.status == "awaiting_approval" for st in inc.action_plan),
         # Kept for clients of the first API version.
         "actions": [x.model_dump(exclude={"diff"}) for x in inc.actions],
     }
@@ -342,11 +343,19 @@ def create_app(pipeline: Pipeline, dedupe_seconds: int = 900, max_concurrent: in
 
     @app.get("/api/inputs")
     async def api_inputs() -> list[dict[str, Any]]:
-        return inputs.summary()
+        return integrations.inputs_view(pipeline.s, inputs.summary())
 
     @app.get("/api/notifications")
     async def api_notifications() -> list[dict[str, Any]]:
-        return pipeline.notifier.summary() if pipeline.notifier else []
+        return integrations.channels_view(pipeline.s, pipeline.notifier.summary() if pipeline.notifier else [])
+
+    @app.get("/api/collectors")
+    async def api_collectors() -> list[dict[str, Any]]:
+        return integrations.collectors_view(pipeline.s, pipeline.collectors, store.incidents(limit=50))
+
+    @app.get("/api/actions")
+    async def api_actions() -> dict[str, Any]:
+        return integrations.actions_view(pipeline.s, pipeline.runbooks, store.incidents(limit=200))
 
     @app.post("/api/notifications/{name}/test")
     async def api_notification_test(name: str, request: Request) -> dict[str, Any]:

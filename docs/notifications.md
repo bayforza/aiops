@@ -17,7 +17,7 @@ In the Helm chart the same list is `config.notifications`, and the secrets go in
 existing Secret). Older configs with only `notify.webhook_url` keep working: that URL becomes one slack
 channel named `default` that gets `incident.opened`.
 
-The Alerts page lists the channels with sent / failed counters, the last error and a **Send test** button
+The Notifications page lists the channels with sent / failed counters, the last error and a **Send test** button
 (`POST /api/notifications/<name>/test`, operator role). `aiops-copilot doctor` checks that each channel's
 secrets are set without sending anything.
 

@@ -138,3 +138,4 @@ h1 { margin: 4px 0 6px; font-size: 28px; line-height: 1.2; }
 }
 .node circle.no { fill: var(--accent); stroke: #0b1020; stroke-width: 2; }
 .node text.no { fill: #06101f; font: 700 11px var(--font); }
+.narration:has(#dataCard[style*="none"]) { grid-template-columns: 1fr; }
