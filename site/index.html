@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AIOps Copilot Academy: how an alert becomes a verified fix</title>
-<meta name="description" content="Animated, step-by-step walkthrough of the open-source AIOps Copilot: alert grouping, evidence collection, memory, local LLM, HolmesGPT, optional anonymised cloud, GitOps proposals and 24-hour fix verification.">
+<meta name="description" content="Animated, step-by-step walkthrough of the open-source AIOps Copilot: alert inputs, grouping, evidence collection, memory, local LLM, HolmesGPT, approved actions, notifications and 24-hour fix verification.">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -39,7 +39,6 @@
     </section>
 
     <section class="stage-wrap">
-      <div class="kpis" id="kpis"></div>
       <svg id="stage" viewBox="0 0 1280 700" role="img" aria-label="Live topology"></svg>
       <div class="legend">
         <span><i style="background:var(--c-alert)"></i>alert</span>
@@ -72,16 +71,12 @@
           <div class="card-title" id="cardTitle"></div>
           <pre id="cardBody"></pre>
         </div>
-        <div class="log-card">
-          <div class="card-title">Audit trail <span class="muted">(out/audit.jsonl)</span></div>
-          <ol id="log"></ol>
-        </div>
       </div>
     </section>
 
     <footer class="foot">
       Apache-2.0 · <a href="https://github.com/bayforza/aiops">bayforza/aiops</a> ·
-      Numbers in the scenarios are illustrative; thresholds and names match the code defaults.
+      Timings in the lessons are illustrative; thresholds and names match the code defaults.
     </footer>
   </main>
 </div>

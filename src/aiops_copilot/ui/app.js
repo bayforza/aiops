@@ -64,19 +64,81 @@ async function loadInfo() {
       user = `<span class="userbox">${badge(`${me.username} · ${me.role}`)} <button class="btn" id="logout">Sign out</button></span>`;
     } catch { /* redirected */ }
   }
-  document.getElementById("topmeta").innerHTML =
-    `${envBadge} ${srcBadge} ${locals || badge("Rules only", "b-rules")} ${cloud} ${mode} ${groups} ${user}`;
+  document.getElementById("topmeta").innerHTML = `${envBadge} ${srcBadge} ${mode} ${user}`;
+  void locals; void cloud; void groups; // shown on the Models and Overview pages
+  navCounts();
   const lo = document.getElementById("logout");
   if (lo) lo.onclick = async () => { await fetch("/api/logout", { method: "POST" }); location.href = "/ui/login.html"; };
 }
 
-// ---------- overview ----------
-function kpi(label, value, hint = "") {
-  return `<div class="card kpi"><div class="label">${label}</div><div class="value">${value}</div><div class="hint">${hint}</div></div>`;
+async function navCounts() {
+  try {
+    const [open, acts] = await Promise.all([api("/api/incidents?status=open&limit=500"), api("/api/actions")]);
+    document.getElementById("navOpen").textContent = open.length || "";
+    document.getElementById("navWaiting").textContent = acts.waiting || "";
+  } catch { /* the page shows the error */ }
+}
+
+// ---------- overview (summary) ----------
+async function viewDashboard() {
+  const [s, open, ins, cols, acts, chans] = await Promise.all([api("/api/stats"), api("/api/incidents?limit=500"),
+    api("/api/inputs"), api("/api/collectors"), api("/api/actions"), api("/api/notifications")]);
+  const st = s.status || {};
+  const attention = open.filter((i) => i.status !== "resolved").slice(0, 6);
+  const days = Object.entries(s.per_day).slice(-14);
+  const maxDay = Math.max(1, ...days.map(([, n]) => n));
+  const cats = s.categories.slice().sort((a, b) => b.incidents - a.incidents).slice(0, 5);
+  const maxCat = Math.max(1, ...cats.map((c) => c.incidents));
+  const v = s.verification || {};
+  const errs = (rows, key = "last_error") => rows.filter((x) => x[key]).length;
+  const health = (href, n, label, bad, okText, badText) => `<a href="${href}"><b>${n}</b>${label}
+    <span class="st ${bad ? "bad-t" : "ok-t"}"><span class="dot ${bad ? "bad" : "ok"}"></span>${bad ? badText : okText}</span></a>`;
+  $app.innerHTML = `
+    <div class="pagehead"><h1>Overview</h1><span class="sub">${s.incidents} incidents analysed · ${s.alerts.received} alerts received</span>
+      <a class="btn" style="margin-left:auto" href="#/reports">Detailed report →</a></div>
+    <div class="grid kpis five">
+      ${kpi("Open incidents", `<a class="value" href="#/incidents">${st.open || 0}</a>`, `${st.acknowledged || 0} acknowledged`, true)}
+      ${kpi("Waiting for approval", `<a class="value" href="#/actions">${acts.waiting}</a>`, acts.actions.length ? `${acts.actions.length} actions configured` : "no actions configured", true)}
+      ${kpi("Fixes verified", v.worked || 0, `${v.watching || 0} watching · ${v.failed || 0} failed`)}
+      ${kpi("Root cause accuracy", pct(s.root_cause.accuracy), accHint(s.root_cause))}
+      ${kpi("Time to analysis", ms(s.latency_ms.total.p50), "median")}
+    </div>
+    <div class="grid two">
+      <div class="card" style="grid-column:1/-1">
+        <div class="cardhead"><h2>Needs attention</h2><a class="more" href="#/incidents">All incidents →</a></div>
+        ${attention.length ? `<div class="tablewrap"><table><thead><tr><th>When</th><th>Alert</th><th>Target</th><th>Root cause</th><th>Confidence</th><th>State</th></tr></thead><tbody>
+          ${attention.map((i) => `<tr class="click" data-id="${esc(i.id)}"><td>${when(i.created_at)}</td>
+            <td><strong>${esc(i.alert)}</strong>${i.severity ? ` ${badge(i.severity, `b-${i.severity}`)}` : ""}</td><td>${target(i.target)}</td>
+            <td><div class="clip">${esc(i.root_cause)}</div></td><td>${meter(i.confidence)}</td>
+            <td>${statusBadge(i.status)}${i.waiting ? ` ${badge("approval", "b-acknowledged")}` : ""}${i.verification ? ` ${badge(i.verification, `b-${i.verification}`)}` : ""}</td></tr>`).join("")}
+        </tbody></table></div>` : '<div class="empty">Nothing open. All incidents are resolved.</div>'}
+      </div>
+      <div class="card"><h2>Incidents per day</h2>
+        ${days.length ? `<div class="bars">${days.map(([d, n]) => `<div class="col" title="${esc(d)}: ${n}"><span>${n}</span><i style="height:${(n / maxDay) * 90}px"></i><span>${esc(d.slice(5))}</span></div>`).join("")}</div>` : '<div class="empty">No incidents yet</div>'}
+      </div>
+      <div class="card"><h2>Top root causes</h2>
+        ${cats.length ? `<div class="hbar">${cats.map((c) => `<span>${esc(c.category)}</span><span class="track"><i style="width:${(c.incidents / maxCat) * 100}%"></i></span><span class="num">${c.incidents}</span>`).join("")}</div>` : '<div class="empty">No incidents yet</div>'}
+        <p class="muted" style="margin:12px 0 0">${pct(s.no_model && s.no_model.rate)} answered without a model · ${pct(s.grouping && s.grouping.noise_reduction)} alert noise removed</p>
+      </div>
+      <div class="card" style="grid-column:1/-1"><h2>Integrations</h2>
+        <div class="health">
+          ${health("#/inputs", ins.length, "inputs", errs(ins), `${ins.reduce((n, x) => n + (x.received || 0), 0)} alerts received`, `${errs(ins)} with errors`)}
+          ${health("#/collectors", cols.length, "collectors", cols.some((c) => c.failing), "all working", `${cols.filter((c) => c.failing).length} failing`)}
+          ${health("#/actions", acts.actions.length, "actions", acts.actions.some((a) => a.runs && a.runs.failed), `autonomy level ${acts.policy.autonomy_level}`, "a recent run failed")}
+          ${health("#/notifications", chans.length, "channels", chans.some((c) => c.last_error), `${chans.reduce((n, x) => n + (x.sent || 0), 0)} sent`, `${errs(chans)} with errors`)}
+        </div>
+      </div>
+    </div>`;
+  document.querySelectorAll("tr.click").forEach((tr) => tr.onclick = () => { location.hash = `#/incident/${tr.dataset.id}`; });
+}
+
+// ---------- reports (detailed) ----------
+function kpi(label, value, hint = "", raw = false) {
+  return `<div class="card kpi"><div class="label">${label}</div>${raw ? value : `<div class="value">${value}</div>`}<div class="hint">${hint}</div></div>`;
 }
 function accHint(a) { return a.rated ? `${a.correct} correct · ${a.partial} partial · ${a.wrong} wrong` : "no votes yet"; }
 
-async function viewDashboard() {
+async function viewReports() {
   const s = await api("/api/stats");
   const st = s.status || {};
   const lat = s.latency_ms;
@@ -84,7 +146,7 @@ async function viewDashboard() {
   const maxDay = Math.max(1, ...days.map(([, n]) => n));
   const maxCat = Math.max(1, ...s.categories.map((c) => c.incidents));
   $app.innerHTML = `
-    <div class="pagehead"><h1>Overview</h1><span class="sub">${s.incidents} incidents analysed · ${s.alerts.received} alerts received</span></div>
+    <div class="pagehead"><a href="#/">← Overview</a><h1>Reports</h1><span class="sub">Accuracy, latency and model use over ${s.incidents} incidents</span></div>
     <div class="grid kpis">
       ${kpi("Open incidents", st.open || 0, `${st.acknowledged || 0} acknowledged · ${st.resolved || 0} resolved`)}
       ${kpi("Root cause accuracy", pct(s.root_cause.accuracy), accHint(s.root_cause))}
@@ -179,6 +241,7 @@ async function viewIncident(id) {
   const inc = d.incident, a = inc.analysis, rb = d.runbook, t = inc.timings_ms || {};
   const pr = inc.actions.find((x) => x.url);
   const diff = inc.actions.find((x) => x.diff);
+  const ev = a.evidence || [];
   $app.innerHTML = `
     <div class="pagehead">
       <a href="#/incidents">← Incidents</a>
@@ -198,62 +261,25 @@ async function viewIncident(id) {
           <dl class="kv">
             <dt>Category</dt><dd>${esc(a.category)}</dd>
             <dt>Confidence</dt><dd>${meter(a.confidence)}</dd>
-            <dt>Evidence score</dt><dd>${meter(a.evidence_score)} <span class="muted">independent of what the model says about itself</span></dd>
-            <dt>Answered by</dt><dd>${whoBadge(a.answered_by)} ${a.answered_by.model && a.answered_by.kind !== "rules" ? `<span class="muted mono">${esc(a.answered_by.model)}</span>` : ""}</dd>
-            <dt>Source</dt><dd><span class="mono">${esc(a.source)}</span></dd>
-            <dt>Route</dt><dd>${badge(a.route, a.route === "cloud" ? "b-cloud" : "b-local")} <span class="muted">${esc(a.route_reason)}</span></dd>
+            <dt>Answered by</dt><dd>${whoBadge(a.answered_by)}</dd>
           </dl>
-          ${a.evidence.length ? `<h3>Evidence</h3><ul class="clean">${a.evidence.map((e) => `<li>${esc(e)}</li>`).join("")}</ul>` : ""}
-          ${a.confidence_reasons.length ? `<h3>Why this confidence</h3><ul class="clean">${a.confidence_reasons.map((e) => `<li>${esc(e)}</li>`).join("")}</ul>` : ""}
-          ${a.notes.length ? `<h3>Notes</h3><ul class="clean">${a.notes.map((e) => `<li>${esc(e)}</li>`).join("")}</ul>` : ""}
-          ${a.memory ? `<h3>Learned resolution</h3><p>${badge("Memory", "b-memory")} worked ${a.memory.worked}× · failed ${a.memory.failed}× · ${pct(a.memory.success_rate)} success · similarity ${pct(a.memory.similarity)}</p>
-            <p class="muted">Earlier incidents: ${(a.memory.incidents || []).map((x) => `<a class="mono" href="#/incident/${esc(x)}">${esc(x)}</a>`).join(", ") || "–"}</p>` : ""}
-          ${a.similar && a.similar.length ? `<h3>Similar verified incidents given to the model</h3><ul class="clean">${a.similar.map((x) => `<li>${pct(x.similarity)} · ${esc(x.alert)} · <strong>${esc(x.category)}</strong> · worked ${x.worked}×: ${esc(x.root_cause)}</li>`).join("")}</ul>` : ""}
+          ${ev.length ? `<h3>Main evidence</h3><ul class="clean">${ev.slice(0, 4).map((e) => `<li>${esc(e)}</li>`).join("")}</ul>${ev.length > 4 ? `<p class="muted">${ev.length - 4} more under Analysis details below.</p>` : ""}` : ""}
         </div>
         <div class="card">
           <h2>Fix</h2>
-          ${rb ? `<p><strong>${esc(rb.title)}</strong> <span class="chip">${esc(rb.id)}</span></p><p class="muted">${esc(rb.description)}</p>` : '<p class="muted">No matching runbook.</p>'}
-          <p>${badge(a.remediation.kind, a.remediation.kind === "gitops_patch" ? "b-local" : "")} ${esc(a.remediation.description)}</p>
-          ${rb && rb.steps.length ? `<h3>Steps</h3><ol class="steps">${rb.steps.map((s) => `<li>${esc(s)}</li>`).join("")}</ol>` : ""}
-          ${pr ? `<h3>Pull request</h3><p><a href="${esc(pr.url)}" target="_blank" rel="noopener">${esc(pr.url)}</a> ${badge(pr.status)}</p>` : ""}
-          ${diff ? `<h3>Proposed change ${badge(diff.status)}</h3><pre>${esc(diff.diff)}</pre>` : ""}
-          ${inc.actions.filter((x) => !x.diff && !x.url).map((x) => `<p class="muted">${esc(x.kind)}: ${esc(x.status)} ${esc(x.detail)}</p>`).join("")}
+          ${rb ? `<p><strong>${esc(rb.title)}</strong> <span class="chip">${esc(rb.id)}</span></p>` : '<p class="muted">No matching runbook.</p>'}
+          <p>${esc(a.remediation.description)}</p>
+          ${rb && rb.steps.length ? `<ol class="steps">${rb.steps.map((s) => `<li>${esc(s)}</li>`).join("")}</ol>` : ""}
+          ${pr ? `<p style="margin-top:10px">Pull request: <a href="${esc(pr.url)}" target="_blank" rel="noopener">${esc(pr.url)}</a> ${badge(pr.status)}</p>` : ""}
+          ${diff ? `<details style="margin-top:10px"><summary>Proposed change ${badge(diff.status)}</summary><pre>${esc(diff.diff)}</pre></details>` : ""}
         </div>
         ${actionPlan(inc, state.info)}
-        <div class="card">
-          <h2>Signals and context</h2>
-          ${inc.signals.length ? `<table><thead><tr><th>Signal</th><th>Detail</th><th class="num">Weight</th></tr></thead><tbody>${inc.signals.map((s) => `<tr><td><span class="chip">${esc(s.kind)}</span></td><td>${esc(s.detail)}</td><td class="num">${s.weight.toFixed(1)}</td></tr>`).join("")}</tbody></table>` : '<p class="muted">No deterministic signal.</p>'}
-          ${inc.context.log_templates.length ? `<h3>Log patterns (Drain3)</h3><table><thead><tr><th class="num">Count</th><th>Template</th></tr></thead><tbody>${inc.context.log_templates.slice(0, 12).map((l) => `<tr><td class="num">${l.count}</td><td class="mono" style="${l.is_error ? "color:var(--bad)" : ""}">${esc(l.template)}</td></tr>`).join("")}</tbody></table>` : ""}
-          ${inc.context.metrics.length ? `<h3>Metrics</h3><table><thead><tr><th>Metric</th><th class="num">Last</th><th class="num">Max</th></tr></thead><tbody>${inc.context.metrics.map((m) => `<tr><td>${esc(m.name)}</td><td class="num">${m.last ?? "–"} ${esc(m.unit)}</td><td class="num">${m.max ?? "–"} ${esc(m.unit)}</td></tr>`).join("")}</tbody></table>` : ""}
-          ${(inc.context.findings || []).length ? `<h3>Infrastructure, database and network</h3><table><thead><tr><th>Source</th><th>Finding</th><th>Detail</th></tr></thead><tbody>${inc.context.findings.map((f) => `<tr><td><span class="chip">${esc(f.source)}</span></td><td>${esc(f.kind)}</td><td>${esc(f.detail)}</td></tr>`).join("")}</tbody></table>` : ""}
-          ${(inc.context.traces || []).length ? `<h3>Traces</h3><table><thead><tr><th>Operation</th><th class="num">Errors</th><th>Fails in</th><th class="num">p95</th><th>Sample</th></tr></thead><tbody>${inc.context.traces.map((t) => `<tr><td><span class="chip">${esc(t.source)}</span>${esc(t.service)} ${esc(t.operation)}</td><td class="num">${t.error_spans}/${t.total}</td><td>${esc(t.downstream || "–")}</td><td class="num">${ms(t.p95_ms)}</td><td class="mono">${esc(t.sample)}</td></tr>`).join("")}</tbody></table>` : ""}
-          ${inc.context.changes.length ? `<h3>Recent changes</h3><ul class="clean">${inc.context.changes.map((c) => `<li><span class="chip">${esc(c.source)}</span>${esc(c.description)}</li>`).join("")}</ul>` : ""}
-          ${inc.context.events.length ? `<details><summary>Kubernetes events (${inc.context.events.length})</summary><pre>${esc(inc.context.events.join("\n"))}</pre></details>` : ""}
-          ${inc.context.errors.length ? `<h3>Collector errors</h3><ul class="clean">${inc.context.errors.map((e) => `<li class="muted">${esc(e)}</li>`).join("")}</ul>` : ""}
-        </div>
-        ${a.second_opinion ? `<div class="card"><h2>Cloud second opinion</h2>
-          <dl class="kv"><dt>Model</dt><dd class="mono">${esc(a.second_opinion.model)}</dd>
-          <dt>Took</dt><dd>${ms(a.second_opinion.ms)}</dd>
-          <dt>Said</dt><dd>${esc(a.second_opinion.category)} · ${pct(a.second_opinion.confidence)} · evidence ${pct(a.second_opinion.evidence_score)}</dd>
-          <dt>Agrees with local</dt><dd>${a.second_opinion.agrees_with_local ? badge("yes", "b-correct") : badge("no", "b-wrong")}</dd>
-          <dt>Masking</dt><dd>${a.second_opinion.placeholders} names replaced · ${a.second_opinion.secrets_removed} secrets removed</dd></dl>
-          <p class="muted">${esc(a.second_opinion.root_cause)}</p>
-          <details><summary>Exactly what was sent</summary><pre>${esc(a.second_opinion.sent_payload)}</pre></details></div>` : ""}
-        ${a.deep_investigation ? `<div class="card"><h2>Deep investigation</h2>
-          <dl class="kv"><dt>Engine</dt><dd>${badge(kindLabel[a.deep_investigation.kind] || a.deep_investigation.kind, `b-${a.deep_investigation.kind}`)} <span class="mono">${esc(a.deep_investigation.name)}</span></dd>
-          <dt>Took</dt><dd>${ms(a.deep_investigation.ms)}</dd>
-          <dt>Said</dt><dd>${esc(a.deep_investigation.category)} · ${pct(a.deep_investigation.confidence)} · evidence ${pct(a.deep_investigation.evidence_score)}</dd>
-          <dt>Used</dt><dd>${a.deep_investigation.used ? badge("yes", "b-correct") : badge("no, previous result kept")}</dd></dl>
-          <p class="muted">${esc(a.deep_investigation.root_cause)}</p></div>` : ""}
       </div>
       <div class="stack">
         <div class="card">
           <h2>Did the fix work?</h2>
           ${verificationBlock(inc.verification, state.info)}
         </div>
-        ${d.group ? `<div class="card"><h2>Grouped alerts ${badge(`${d.group.count}`, "b-grouped")}${d.group.storm ? ` ${badge("storm", "b-live")}` : ""}</h2>
-          <p class="muted">Analysed once; the alerts below joined this incident instead of opening new ones. Group key <span class="mono">${esc(d.group.key)}</span> · ${esc(d.group.status)}</p>
-          <ul class="timeline">${d.group.alerts.slice().reverse().slice(0, 30).map((x) => `<li><strong>${esc(x.alertname)}</strong> <span class="muted">${when(x.at)} · ${esc(x.reason)}</span>${x.summary ? `<div class="muted">${esc(x.summary)}</div>` : ""}</li>`).join("")}</ul></div>` : ""}
         <div class="card">
           <h2>Was this right?</h2>
           <form id="fb">
@@ -269,24 +295,67 @@ async function viewIncident(id) {
           </form>
           ${d.feedback.length ? `<h3>Ratings (${d.feedback.length})</h3><ul class="timeline">${d.feedback.slice().reverse().map((f) => `<li><div>${f.root_cause ? `root cause ${voteBadge(f.root_cause)} ` : ""}${f.fix ? `fix ${voteBadge(f.fix)}` : ""}</div>${f.comment ? `<div>${esc(f.comment)}</div>` : ""}<div class="muted">${esc(f.author || "anonymous")} · ${when(f.created_at)}</div></li>`).join("")}</ul>` : ""}
         </div>
-        <div class="card">
-          <h2>Response time</h2>
-          ${waterfall(t)}
-          ${inc.model_calls.length ? `<h3>Model calls</h3><table><thead><tr><th>Model</th><th class="num">Took</th><th class="num">Tokens in/out</th><th></th></tr></thead><tbody>
+        ${d.group && d.group.count > 1 ? `<div class="card"><h2>Grouped alerts ${badge(`${d.group.count}`, "b-grouped")}${d.group.storm ? ` ${badge("storm", "b-live")}` : ""}</h2>
+          <p class="muted" style="margin:0">Analysed once; ${d.group.count - 1} more alerts joined this incident. The list is under Grouped alerts below.</p></div>` : ""}
+      </div>
+    </div>
+    <h3 style="margin-top:22px">Details</h3>
+    <div class="stack">
+      <details class="sec"><summary>Analysis details <span class="muted">evidence score, routing, memory</span></summary>
+        <dl class="kv">
+          <dt>Evidence score</dt><dd>${meter(a.evidence_score)} <span class="muted">independent of what the model says about itself</span></dd>
+          <dt>Model</dt><dd class="mono">${esc(a.answered_by.model || "–")}</dd>
+          <dt>Source</dt><dd><span class="mono">${esc(a.source)}</span></dd>
+          <dt>Route</dt><dd>${badge(a.route, a.route === "cloud" ? "b-cloud" : "b-local")} <span class="muted">${esc(a.route_reason)}</span></dd>
+          ${rb ? `<dt>Runbook</dt><dd class="muted">${esc(rb.description)}</dd>` : ""}
+        </dl>
+        ${ev.length ? `<h3>All evidence</h3><ul class="clean">${ev.map((e) => `<li>${esc(e)}</li>`).join("")}</ul>` : ""}
+        ${a.confidence_reasons.length ? `<h3>Why this confidence</h3><ul class="clean">${a.confidence_reasons.map((e) => `<li>${esc(e)}</li>`).join("")}</ul>` : ""}
+          ${a.notes.length ? `<h3>Notes</h3><ul class="clean">${a.notes.map((e) => `<li>${esc(e)}</li>`).join("")}</ul>` : ""}
+          ${a.memory ? `<h3>Learned resolution</h3><p>${badge("Memory", "b-memory")} worked ${a.memory.worked}× · failed ${a.memory.failed}× · ${pct(a.memory.success_rate)} success · similarity ${pct(a.memory.similarity)}</p>
+            <p class="muted">Earlier incidents: ${(a.memory.incidents || []).map((x) => `<a class="mono" href="#/incident/${esc(x)}">${esc(x)}</a>`).join(", ") || "–"}</p>` : ""}
+          ${a.similar && a.similar.length ? `<h3>Similar verified incidents given to the model</h3><ul class="clean">${a.similar.map((x) => `<li>${pct(x.similarity)} · ${esc(x.alert)} · <strong>${esc(x.category)}</strong> · worked ${x.worked}×: ${esc(x.root_cause)}</li>`).join("")}</ul>` : ""}
+      </details>
+      <details class="sec"><summary>Signals and context <span class="muted">${inc.signals.length} signals · ${inc.context.log_templates.length} log patterns · ${inc.context.metrics.length} metrics${inc.context.errors.length ? ` · ${inc.context.errors.length} collector errors` : ""}</span></summary>
+        ${inc.signals.length ? `<table><thead><tr><th>Signal</th><th>Detail</th><th class="num">Weight</th></tr></thead><tbody>${inc.signals.map((s) => `<tr><td><span class="chip">${esc(s.kind)}</span></td><td>${esc(s.detail)}</td><td class="num">${s.weight.toFixed(1)}</td></tr>`).join("")}</tbody></table>` : '<p class="muted">No deterministic signal.</p>'}
+          ${inc.context.log_templates.length ? `<h3>Log patterns (Drain3)</h3><table><thead><tr><th class="num">Count</th><th>Template</th></tr></thead><tbody>${inc.context.log_templates.slice(0, 12).map((l) => `<tr><td class="num">${l.count}</td><td class="mono" style="${l.is_error ? "color:var(--bad)" : ""}">${esc(l.template)}</td></tr>`).join("")}</tbody></table>` : ""}
+          ${inc.context.metrics.length ? `<h3>Metrics</h3><table><thead><tr><th>Metric</th><th class="num">Last</th><th class="num">Max</th></tr></thead><tbody>${inc.context.metrics.map((m) => `<tr><td>${esc(m.name)}</td><td class="num">${m.last ?? "–"} ${esc(m.unit)}</td><td class="num">${m.max ?? "–"} ${esc(m.unit)}</td></tr>`).join("")}</tbody></table>` : ""}
+          ${(inc.context.findings || []).length ? `<h3>Infrastructure, database and network</h3><table><thead><tr><th>Source</th><th>Finding</th><th>Detail</th></tr></thead><tbody>${inc.context.findings.map((f) => `<tr><td><span class="chip">${esc(f.source)}</span></td><td>${esc(f.kind)}</td><td>${esc(f.detail)}</td></tr>`).join("")}</tbody></table>` : ""}
+          ${(inc.context.traces || []).length ? `<h3>Traces</h3><table><thead><tr><th>Operation</th><th class="num">Errors</th><th>Fails in</th><th class="num">p95</th><th>Sample</th></tr></thead><tbody>${inc.context.traces.map((t) => `<tr><td><span class="chip">${esc(t.source)}</span>${esc(t.service)} ${esc(t.operation)}</td><td class="num">${t.error_spans}/${t.total}</td><td>${esc(t.downstream || "–")}</td><td class="num">${ms(t.p95_ms)}</td><td class="mono">${esc(t.sample)}</td></tr>`).join("")}</tbody></table>` : ""}
+          ${inc.context.changes.length ? `<h3>Recent changes</h3><ul class="clean">${inc.context.changes.map((c) => `<li><span class="chip">${esc(c.source)}</span>${esc(c.description)}</li>`).join("")}</ul>` : ""}
+          ${inc.context.events.length ? `<details><summary>Kubernetes events (${inc.context.events.length})</summary><pre>${esc(inc.context.events.join("\n"))}</pre></details>` : ""}
+          ${inc.context.errors.length ? `<h3>Collector errors</h3><ul class="clean">${inc.context.errors.map((e) => `<li class="muted">${esc(e)}</li>`).join("")}</ul>` : ""}
+      </details>
+      ${a.second_opinion ? `<details class="sec"><summary>Cloud second opinion <span class="muted">${a.second_opinion.agrees_with_local ? "agreed" : "disagreed"} · ${esc(a.second_opinion.model)}</span></summary>
+          <dl class="kv"><dt>Model</dt><dd class="mono">${esc(a.second_opinion.model)}</dd>
+          <dt>Took</dt><dd>${ms(a.second_opinion.ms)}</dd>
+          <dt>Said</dt><dd>${esc(a.second_opinion.category)} · ${pct(a.second_opinion.confidence)} · evidence ${pct(a.second_opinion.evidence_score)}</dd>
+          <dt>Agrees with local</dt><dd>${a.second_opinion.agrees_with_local ? badge("yes", "b-correct") : badge("no", "b-wrong")}</dd>
+          <dt>Masking</dt><dd>${a.second_opinion.placeholders} names replaced · ${a.second_opinion.secrets_removed} secrets removed</dd></dl>
+          <p class="muted">${esc(a.second_opinion.root_cause)}</p>
+          <details><summary>Exactly what was sent</summary><pre>${esc(a.second_opinion.sent_payload)}</pre></details></details>` : ""}
+      ${a.deep_investigation ? `<details class="sec"><summary>Deep investigation <span class="muted">${esc(a.deep_investigation.name)}</span></summary>
+          <dl class="kv"><dt>Engine</dt><dd>${badge(kindLabel[a.deep_investigation.kind] || a.deep_investigation.kind, `b-${a.deep_investigation.kind}`)} <span class="mono">${esc(a.deep_investigation.name)}</span></dd>
+          <dt>Took</dt><dd>${ms(a.deep_investigation.ms)}</dd>
+          <dt>Said</dt><dd>${esc(a.deep_investigation.category)} · ${pct(a.deep_investigation.confidence)} · evidence ${pct(a.deep_investigation.evidence_score)}</dd>
+          <dt>Used</dt><dd>${a.deep_investigation.used ? badge("yes", "b-correct") : badge("no, previous result kept")}</dd></dl>
+          <p class="muted">${esc(a.deep_investigation.root_cause)}</p></details>` : ""}
+      <details class="sec"><summary>Response time and model calls <span class="muted">${ms(t.total)}</span></summary>
+        ${waterfall(t)}
+        ${inc.model_calls.length ? `<h3>Model calls</h3><table><thead><tr><th>Model</th><th class="num">Took</th><th class="num">Tokens in/out</th><th></th></tr></thead><tbody>
             ${inc.model_calls.map((c) => `<tr><td>${badge(kindLabel[c.kind] || c.kind, `b-${c.kind}`)} <span class="mono">${esc(c.name)}</span></td><td class="num">${ms(c.ms)}</td><td class="num">${c.prompt_tokens ?? "–"} / ${c.completion_tokens ?? "–"}</td><td>${c.ok ? badge("ok", "b-correct") : `<span title="${esc(c.error)}">${badge("failed", "b-wrong")}</span>`}</td></tr>`).join("")}
           </tbody></table>` : '<p class="muted">No model was called (rules only).</p>'}
-        </div>
-        <div class="card">
-          <h2>Alert</h2>
-          <div>${Object.entries(inc.alert.labels).map(([k, v]) => `<span class="chip">${esc(k)}=${esc(v)}</span>`).join("")}</div>
+      </details>
+      <details class="sec"><summary>Alert <span class="muted">labels and annotations</span></summary>
+        <div>${Object.entries(inc.alert.labels).map(([k, v]) => `<span class="chip">${esc(k)}=${esc(v)}</span>`).join("")}</div>
           ${Object.keys(inc.alert.annotations).length ? `<dl class="kv" style="margin-top:8px">${Object.entries(inc.alert.annotations).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>` : ""}
           <p class="muted">Fired ${when(inc.alert.startsAt)} · received ${when(inc.received_at)}</p>
-        </div>
-        <div class="card">
-          <h2>Timeline</h2>
-          ${d.timeline.length ? `<ul class="timeline">${d.timeline.map((e) => `<li><strong>${esc(e.event.replace(/_/g, " "))}</strong> <span class="muted">${new Date(e.ts).toLocaleTimeString()}</span>${eventDetail(e)}</li>`).join("")}</ul>` : '<p class="muted">No audit events.</p>'}
-        </div>
-      </div>
+      </details>
+      ${d.group && d.group.count > 1 ? `<details class="sec"><summary>Grouped alerts <span class="muted">${d.group.count} · key ${esc(d.group.key)}</span></summary>
+        <ul class="timeline">${d.group.alerts.slice().reverse().slice(0, 30).map((x) => `<li><strong>${esc(x.alertname)}</strong> <span class="muted">${when(x.at)} · ${esc(x.reason)}</span>${x.summary ? `<div class="muted">${esc(x.summary)}</div>` : ""}</li>`).join("")}</ul></details>` : ""}
+      <details class="sec"><summary>Timeline <span class="muted">${d.timeline.length} audit events</span></summary>
+        ${d.timeline.length ? `<ul class="timeline">${d.timeline.map((e) => `<li><strong>${esc(e.event.replace(/_/g, " "))}</strong> <span class="muted">${new Date(e.ts).toLocaleTimeString()}</span>${eventDetail(e)}</li>`).join("")}</ul>` : '<p class="muted">No audit events.</p>'}
+      </details>
     </div>`;
 
   document.querySelectorAll("[data-plan]").forEach((b) => b.onclick = async () => {
@@ -403,26 +472,16 @@ function actionPlan(inc, info) {
 
 // ---------- alerts ----------
 async function viewAlerts() {
-  const [rows, inputs, channels] = [await api("/api/alerts"), await api("/api/inputs"), await api("/api/notifications")];
-  const source = location.hash.split("?source=")[1] || "";
-  const shown = source ? rows.filter((r) => r.labels.aiops_source === decodeURIComponent(source)) : rows;
+  const [rows, inputs] = [await api("/api/alerts"), await api("/api/inputs")];
+  const source = decodeURIComponent(location.hash.split("?source=")[1] || "");
+  const shown = source ? rows.filter((r) => r.labels.aiops_source === source) : rows;
   const hidden = ["alertname", "severity", "aiops_source", "aiops_source_kind"];
   const dec = { queued: "", analysed: "b-local", grouped: "b-grouped", deduplicated: "", resolved: "b-resolved", failed: "b-wrong" };
   $app.innerHTML = `
     <div class="pagehead"><h1>Alerts</h1><span class="sub">Everything the inputs received, including duplicates and resolved notifications</span></div>
-    <div class="card tablewrap"><h2>Inputs</h2><table><thead><tr><th>Name</th><th>Kind</th><th>How</th><th class="num">Alerts</th><th>Last OK</th><th>Last error</th></tr></thead><tbody>
-      ${inputs.map((x) => `<tr><td><a href="#/alerts?source=${encodeURIComponent(x.name)}">${esc(x.name)}</a></td><td><span class="chip">${esc(x.kind)}</span></td>
-        <td class="mono">${x.path ? `POST ${esc(x.path)}` : esc(x.mode)}</td><td class="num">${x.received}</td>
-        <td>${x.last_ok ? when(x.last_ok) : '<span class="muted">–</span>'}</td>
-        <td>${x.last_error ? `<span style="color:var(--bad)">${esc(x.last_error)}</span>` : '<span class="muted">–</span>'}</td></tr>`).join("")}
-    </tbody></table>${source ? `<p class="muted">Showing alerts from ${esc(decodeURIComponent(source))} only. <a href="#/alerts">Show all</a></p>` : ""}</div>
-    <div class="card tablewrap"><h2>Notification channels</h2>${channels.length ? `<table><thead><tr><th>Name</th><th>Kind</th><th>Events</th><th class="num">Sent</th><th class="num">Failed</th><th>Last OK</th><th>Last error</th><th></th></tr></thead><tbody>
-      ${channels.map((c) => `<tr><td>${esc(c.name)}</td><td><span class="chip">${esc(c.kind)}</span></td>
-        <td>${c.events.map((e) => `<span class="chip">${esc(e)}</span>`).join("")}</td><td class="num">${c.sent}</td><td class="num">${c.failed}</td>
-        <td>${c.last_ok ? when(c.last_ok) : '<span class="muted">–</span>'}</td>
-        <td>${c.last_error ? `<span style="color:var(--bad)">${esc(c.last_error)}</span>` : '<span class="muted">–</span>'}</td>
-        <td><button class="btn" data-test="${esc(c.name)}">Send test</button></td></tr>`).join("")}
-    </tbody></table>` : '<div class="empty">No notification channel configured: incidents are only logged (config.notifications, docs/notifications.md).</div>'}</div>
+    <div class="filters"><select id="srcSel" aria-label="Input"><option value="">All inputs</option>
+      ${inputs.map((x) => `<option value="${esc(x.name)}" ${x.name === source ? "selected" : ""}>${esc(x.name)} (${x.received})</option>`).join("")}</select>
+      <span class="muted">${shown.length} shown</span></div>
     <div class="card tablewrap">${shown.length ? `<table><thead><tr><th>Received</th><th>Source</th><th>Alert</th><th>Severity</th><th>State</th><th>What happened</th><th>Labels</th><th>Incident</th></tr></thead><tbody>
       ${shown.map((r) => `<tr>
         <td>${when(r.received_at)}</td><td>${r.labels.aiops_source ? `<span class="chip">${esc(r.labels.aiops_source)}</span>` : '<span class="muted">–</span>'}</td>
@@ -430,17 +489,120 @@ async function viewAlerts() {
         <td>${r.labels.severity ? badge(r.labels.severity, `b-${r.labels.severity}`) : "–"}</td>
         <td>${badge(r.status, r.status === "firing" ? "b-open" : "b-resolved")}</td>
         <td>${badge(r.decision, dec[r.decision] || "")}</td>
-        <td>${Object.entries(r.labels).filter(([k]) => !hidden.includes(k)).map(([k, v]) => `<span class="chip">${esc(k)}=${esc(v)}</span>`).join("")}</td>
+        <td><details><summary class="muted">${Object.keys(r.labels).filter((k) => !hidden.includes(k)).length} labels</summary>${Object.entries(r.labels).filter(([k]) => !hidden.includes(k)).map(([k, v]) => `<span class="chip">${esc(k)}=${esc(v)}</span>`).join("")}</details></td>
         <td>${r.incident_id ? `<a href="#/incident/${esc(r.incident_id)}" class="mono">${esc(r.incident_id)}</a>` : "–"}</td>
       </tr>`).join("")}
     </tbody></table>` : '<div class="empty">No alerts received yet.</div>'}</div>`;
+  document.getElementById("srcSel").onchange = (e) => { location.hash = e.target.value ? `#/alerts?source=${encodeURIComponent(e.target.value)}` : "#/alerts"; };
+}
+
+// ---------- integrations (read-only; configured in the Helm values) ----------
+const dash = '<span class="muted">–</span>';
+const short = (t, n = 160) => (t && t.length > n ? `<span title="${esc(t)}">${esc(t.slice(0, n))}…</span>` : esc(t));
+const chips = (xs) => (xs && xs.length ? xs.map((x) => `<span class="chip">${esc(x)}</span>`).join("") : dash);
+const kvChips = (o) => (o && Object.keys(o).length ? Object.entries(o).map(([k, v]) => `<span class="chip">${esc(k)}=${esc(typeof v === "object" ? JSON.stringify(v) : v)}</span>`).join("") : dash);
+const creds = (cs) => (cs && cs.length ? cs.map((c) => `<span class="chip" title="${c.set ? "set" : "not set in the pod"}"><span class="dot ${c.set ? "ok" : "bad"}"></span>${esc(c.env)}</span>`).join("") : '<span class="muted">none</span>');
+const valuesNote = (path, doc) => `<div class="note">Configured in the Helm values under <code>${esc(path)}</code> (see <code>${esc(doc)}</code>). Change them there and run <code>helm upgrade</code>; this page only shows them. Secrets stay in the Secret: only the variable names are shown, with a green dot when the pod has them.</div>`;
+const stateDot = (bad, warn) => `<span class="dot ${bad ? "bad" : warn ? "warn" : "ok"}"></span>`;
+
+async function viewInputs() {
+  const rows = await api("/api/inputs");
+  $app.innerHTML = `
+    <div class="pagehead"><h1>Inputs</h1><span class="sub">Where alerts come from</span></div>
+    ${valuesNote("config.inputs", "docs/inputs.md")}
+    <div class="cards">${rows.map((x) => `<div class="card icard">
+      <h2>${stateDot(x.last_error)}${esc(x.name)} <span class="chip">${esc(x.kind)}</span></h2>
+      <dl class="kv">
+        <dt>How</dt><dd class="mono">${x.path ? `POST ${esc(x.path)}` : `poll${x.url ? ` ${esc(x.url)}` : ""}${x.interval_s ? ` every ${x.interval_s} s` : ""}`}</dd>
+        <dt>Alerts</dt><dd><a href="#/alerts?source=${encodeURIComponent(x.name)}">${x.received} received</a>${x.last_ok ? ` · last ${when(x.last_ok)}` : ""}</dd>
+        <dt>Filters</dt><dd>${kvChips(x.filters)}</dd>
+        <dt>Credentials</dt><dd>${creds(x.credentials)}</dd>
+        ${x.last_error ? `<dt>Last error</dt><dd class="bad-t">${short(x.last_error)}</dd>` : ""}
+      </dl>
+      <div class="values" style="margin-top:8px">${esc(x.values || "")}</div></div>`).join("") || '<div class="card empty">No input configured.</div>'}</div>`;
+}
+
+async function viewCollectors() {
+  const rows = await api("/api/collectors");
+  const ext = rows.filter((c) => !c.builtin), bi = rows.filter((c) => c.builtin);
+  const card = (c) => `<div class="card icard">
+      <h2>${stateDot(c.failing)}${esc(c.name)} ${c.builtin ? "" : `<span class="chip">${esc(c.kind)}</span>`}</h2>
+      <dl class="kv">
+        <dt>Reads</dt><dd>${esc(c.data || "–")}</dd>
+        <dt>Where</dt><dd class="mono">${esc(c.url || "–")}</dd>
+        ${c.namespaces.length || c.workloads.length ? `<dt>Only for</dt><dd>${chips([...c.namespaces, ...c.workloads])}</dd>` : ""}
+        ${Object.keys(c.params || {}).length ? `<dt>Parameters</dt><dd>${kvChips(c.params)}</dd>` : ""}
+        ${c.lookback_minutes ? `<dt>Look back</dt><dd>${c.lookback_minutes} min · timeout ${c.timeout_s} s</dd>` : ""}
+        ${c.credentials.length ? `<dt>Credentials</dt><dd>${creds(c.credentials)}</dd>` : ""}
+        <dt>State</dt><dd>${!c.incidents ? "not used yet" : c.failing ? '<span class="bad-t">failed on the latest incident</span>' : '<span class="ok-t">worked on the latest incident</span>'}</dd>
+        ${c.last_error ? (c.failing ? `<dt>Error</dt><dd class="bad-t">${short(c.last_error)} <span class="muted">${when(c.last_error_at)}</span></dd>`
+          : `<dt>Earlier</dt><dd><details><summary class="muted">failed in ${c.errors} of the last ${c.incidents} incidents, last ${when(c.last_error_at)}</summary><span class="muted">${short(c.last_error)}</span></details></dd>`) : ""}
+      </dl>
+      <div class="values" style="margin-top:8px">${esc(c.values)}</div></div>`;
+  $app.innerHTML = `
+    <div class="pagehead"><h1>Collectors</h1><span class="sub">Read-only sources the copilot asks for evidence on every incident</span></div>
+    ${valuesNote("config.collectors (and the built-in blocks)", "docs/collectors.md")}
+    ${ext.length ? `<h3>Tools</h3><div class="cards">${ext.map(card).join("")}</div>` : ""}
+    <h3>Built in</h3><div class="cards">${bi.map(card).join("")}</div>`;
+}
+
+async function viewActions() {
+  const v = await api("/api/actions");
+  const p = v.policy;
+  const level = ["Analyse and notify", "Also open pull requests", "Also plan actions; a person approves each run", "Also run allow-listed steps without waiting"][p.autonomy_level] || "";
+  $app.innerHTML = `
+    <div class="pagehead"><h1>Actions</h1><span class="sub">What the copilot may ask your delivery systems to do</span></div>
+    ${valuesNote("config.actions and config.policy", "docs/actions.md")}
+    <div class="grid kpis five">
+      ${kpi("Autonomy level", p.autonomy_level, esc(level))}
+      ${kpi("Waiting for approval", v.waiting, v.waiting ? '<a href="#/incidents">open the incidents</a>' : "nothing waiting")}
+      ${kpi("Approver role", esc(p.approver_role), "can approve and reject")}
+      ${kpi("Auto-approved steps", p.auto_approve.length, p.auto_approve.length ? p.auto_approve.map(esc).join(", ") : "none: every step waits")}
+      ${kpi("Verify after actions", p.verify_after_actions ? "yes" : "no", p.environment === "live" ? `live: actions ${p.allow_actions ? "allowed" : "not allowed"}` : "lab environment")}
+    </div>
+    ${p.autonomy_level < 2 ? `<div class="note">Actions only run from autonomy level 2 (<code>policy.autonomy_level</code>). At this level they are listed but never planned.</div>` : ""}
+    <div class="cards">${v.actions.map((a) => {
+      const runs = a.runs || {};
+      const total = Object.values(runs).reduce((n, x) => n + x, 0);
+      return `<div class="card icard">
+      <h2>${stateDot(runs.failed, !a.runbooks.length)}${esc(a.name)} <span class="chip">${esc(a.kind)}</span></h2>
+      <dl class="kv">
+        <dt>Calls</dt><dd class="mono">${esc(a.url || "–")}</dd>
+        <dt>Used by</dt><dd>${a.runbooks.length ? chips(a.runbooks) : '<span class="warn-t">no runbook names this action</span>'}</dd>
+        <dt>Parameters</dt><dd>${kvChips(a.params)}</dd>
+        <dt>Approval</dt><dd>${a.auto_approved.length ? `auto for ${chips(a.auto_approved)}` : "always asks a person"}</dd>
+        <dt>Credentials</dt><dd>${creds(a.credentials)}</dd>
+        <dt>Runs</dt><dd>${total ? kvChips(runs) : '<span class="muted">none yet</span>'}</dd>
+        ${a.last ? `<dt>Last</dt><dd>${badge(a.last.status.replace(/_/g, " "), stepCls[a.last.status] || "")} <a class="mono" href="#/incident/${esc(a.last.incident)}">${esc(a.last.incident)}</a> ${when(a.last.at)}</dd>` : ""}
+      </dl>
+      <div class="values" style="margin-top:8px">${esc(a.values)}</div></div>`;
+    }).join("") || '<div class="card empty">No action configured. Remediation stays a proposed patch or pull request.</div>'}</div>`;
+}
+
+async function viewNotifications() {
+  const rows = await api("/api/notifications");
+  $app.innerHTML = `
+    <div class="pagehead"><h1>Notifications</h1><span class="sub">Who hears about incidents, and when</span></div>
+    ${valuesNote("config.notifications", "docs/notifications.md")}
+    <div class="cards">${rows.map((c) => `<div class="card icard">
+      <h2>${stateDot(c.last_error && (!c.last_ok || c.last_ok < (c.last_error_at || "")), c.failed)}${esc(c.name)} <span class="chip">${esc(c.kind)}</span>
+        <button class="btn" style="margin-left:auto" data-test="${esc(c.name)}">Send test</button></h2>
+      <dl class="kv">
+        ${c.url || c.channel ? `<dt>Goes to</dt><dd class="mono">${esc([c.url, c.channel].filter(Boolean).join(" "))}</dd>` : ""}
+        <dt>Events</dt><dd>${chips(c.events)}</dd>
+        <dt>Filters</dt><dd>${kvChips(c.filters)}</dd>
+        <dt>Credentials</dt><dd>${creds(c.credentials)}</dd>
+        <dt>Delivered</dt><dd>${c.sent} sent · ${c.failed ? `<span class="bad-t">${c.failed} failed</span>` : "0 failed"}${c.last_ok ? ` · last ${when(c.last_ok)}` : ""}</dd>
+        ${c.last_error ? `<dt>Last error</dt><dd class="bad-t">${short(c.last_error)}</dd>` : ""}
+      </dl>
+      <div class="values" style="margin-top:8px">${esc(c.values || "")}</div></div>`).join("") || '<div class="card empty">No notification channel configured: incidents are only logged.</div>'}</div>`;
   document.querySelectorAll("[data-test]").forEach((b) => b.onclick = async () => {
     b.disabled = true;
     try {
       const r = await api(`/api/notifications/${encodeURIComponent(b.dataset.test)}/test`, { method: "POST" });
       toast(r.status === "sent" ? `Test sent to ${r.channel}` : `Failed: ${r.detail}`);
     } catch (err) { toast(`Failed: ${err.message}`); }
-    viewAlerts();
+    viewNotifications();
   });
 }
 
@@ -471,13 +633,19 @@ async function route() {
   const h = location.hash.replace(/^#\/?/, "");
   const [page, arg] = h.split("?")[0].split("/");
   const key = page === "incident" ? "incidents" : page || "dashboard";
-  document.querySelectorAll(".tabs a").forEach((a) => a.classList.toggle("active", a.dataset.route === key));
+  document.querySelectorAll(".sidenav a").forEach((a) => a.classList.toggle("active", a.dataset.route === key));
+  document.getElementById("sidenav").classList.remove("open");
   try {
     if (page === "incident" && arg) await viewIncident(decodeURIComponent(arg));
     else if (page === "incidents") await viewIncidents();
     else if (page === "alerts") await viewAlerts();
     else if (page === "models") await viewModels();
     else if (page === "knowledge") await viewKnowledge();
+    else if (page === "reports") await viewReports();
+    else if (page === "inputs") await viewInputs();
+    else if (page === "collectors") await viewCollectors();
+    else if (page === "actions") await viewActions();
+    else if (page === "notifications") await viewNotifications();
     else await viewDashboard();
   } catch (err) {
     $app.innerHTML = `<div class="card empty">Could not load: ${esc(err.message)}</div>`;
@@ -499,6 +667,7 @@ function schedule() {
 
 document.getElementById("autorefresh").checked = store.get("aiops.live", "1") === "1";
 document.getElementById("autorefresh").onchange = schedule;
+document.getElementById("menuBtn").onclick = () => document.getElementById("sidenav").classList.toggle("open");
 window.addEventListener("hashchange", route);
 loadInfo().then(route);
 schedule();

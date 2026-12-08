@@ -46,8 +46,8 @@ inputs:
 Older configs keep working: when `inputs` is empty, `alert_source` describes one Alertmanager input
 (`mode: webhook` or `mode: poll`).
 
-Every alert gets two labels: `aiops_source` (the input's name) and `aiops_source_kind`. The Alerts page lists
-the inputs with their counters and last error, and filters the table by input. `GET /api/inputs` returns the
+Every alert gets two labels: `aiops_source` (the input's name) and `aiops_source_kind`. The Inputs page lists
+the inputs with their settings, counters and last error; the Alerts page filters its table by input. `GET /api/inputs` returns the
 same. Severities are mapped to `critical`, `warning` or `info` (P1/P2, Sev0/Sev1, High, Disaster →
 critical; P3, Sev2, Average, Warning → warning; the rest → info); the tool's own value stays in
 `severity_raw`.

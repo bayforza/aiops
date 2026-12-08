@@ -5,9 +5,15 @@ from __future__ import annotations
 import asyncio
 import subprocess
 from datetime import datetime, timedelta
+from pathlib import Path
 
 from ..models import Alert, Change, IncidentContext, Target
 from .base import Window
+
+
+def is_git_checkout(path: str) -> bool:
+    """True when ``path`` is a working copy (``.git`` is a directory, or a file in a worktree)."""
+    return (Path(path) / ".git").exists()
 
 
 class GitChangesCollector:
@@ -19,6 +25,10 @@ class GitChangesCollector:
         self.lookback = lookback
 
     async def collect(self, alert: Alert, target: Target, window: Window, ctx: IncidentContext) -> None:
+        if not is_git_checkout(self.repo_path):
+            # No local clone (the usual case in the cluster): changes come from Argo CD, Flux, CI or the
+            # remote git sources instead. Not an error.
+            return
         since = (window.end - self.lookback).isoformat()
         path = self.manifests_dir
         if target.workload:

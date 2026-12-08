@@ -2,7 +2,7 @@
 (() => {
   "use strict";
   const SVG = "http://www.w3.org/2000/svg";
-  const { NODES, REGIONS, EDGES, LESSONS, KPI_LABELS } = window.ACADEMY;
+  const { NODES, REGIONS, EDGES, LESSONS } = window.ACADEMY;
   const ALIAS = window.ACADEMY.ALIAS || {};
   const R = (id) => ALIAS[id] || id; // lesson ids that were merged into another box
   const COLORS = {
@@ -75,27 +75,9 @@
     const a = document.createElement("a");
     a.href = `#${L.id}-1`; a.dataset.i = i;
     a.innerHTML = `<span class="n">${String(i + 1).padStart(2, "0")}</span><span>${L.title}</span>` +
-      (L.tag ? `<span class="tag">${L.tag}</span>` : "");
+      "";
     side.appendChild(a);
   });
-
-  // ---------- state across steps (kpis, log) ----------
-  function accumulated(L, upto) {
-    const kpi = Object.assign({}, L.kpi || {});
-    const log = [];
-    let changed = new Set();
-    for (let i = 0; i <= upto; i++) {
-      const st = L.steps[i];
-      changed = new Set();
-      for (const [k, v] of Object.entries(st.kpi || {})) {
-        const nv = typeof v === "string" && /^[+-]\d+$/.test(v) ? (kpi[k] || 0) + parseInt(v, 10) : v;
-        if (nv !== kpi[k]) changed.add(k);
-        kpi[k] = nv;
-      }
-      for (const line of st.log || []) log.push(line);
-    }
-    return { kpi, log, changed };
-  }
 
   // ---------- render a step ----------
   function render() {
@@ -127,24 +109,7 @@
     $("cardBody").textContent = st.card ? st.card.body : "";
     $("dataCard").style.display = st.card ? "" : "none";
 
-    // kpis + log
-    const acc = accumulated(L, stepIdx);
-    const kp = $("kpis"); kp.innerHTML = "";
-    for (const [k, v] of Object.entries(acc.kpi)) {
-      const d = document.createElement("div");
-      d.className = "kpi" + (acc.changed.has(k) ? " bump" : "");
-      d.innerHTML = `${KPI_LABELS[k] || k}<b>${v}</b>`;
-      kp.appendChild(d);
-    }
-    const log = $("log"); log.innerHTML = "";
-    acc.log.slice(-40).forEach((line) => {
-      const li = document.createElement("li");
-      const m = line.match(/^(\S+)\s+(\S+)(.*)$/);
-      li.innerHTML = m ? `${m[1]} <span class="ev">${m[2]}</span>${escapeHtml(m[3])}` : escapeHtml(line);
-      log.appendChild(li);
-    });
-    if (!acc.log.length) log.innerHTML = '<li class="muted">No audit events yet in this lesson.</li>';
-    log.scrollTop = log.scrollHeight;
+    // The KPI strip and audit trail were removed to keep the page simple; lesson kpi/log fields are ignored.
 
     // topology
     const on = new Set((st.on || []).map(R));

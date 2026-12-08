@@ -13,6 +13,10 @@ LABEL org.opencontainers.image.source="https://github.com/bayforza/aiops" \
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 AIOPS_CONFIG=/etc/aiops/config.yaml
 COPY --from=build /install /usr/local
 COPY runbooks /app/runbooks
+# git: the read-only "git" collector reads recent commits from the GitOps clone the chart's init container makes.
+RUN apt-get update && apt-get install -y --no-install-recommends git \
+    && rm -rf /var/lib/apt/lists/* \
+    && git config --system --add safe.directory '*'
 RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin aiops \
     && mkdir -p /data && chown 10001:10001 /data
 WORKDIR /app

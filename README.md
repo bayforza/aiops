@@ -3,8 +3,7 @@
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
 **New here?** Watch the animated walkthrough: [AIOps Copilot Academy](https://bayforza.github.io/aiops/)
-(live topology with inputs, collectors, the six analysis steps, actions and notifications, every pipeline stage
-and ten incident scenarios; source in [`site/`](site/)).
+(live topology with inputs, collectors, the six analysis steps, actions and notifications, and every pipeline stage; source in [`site/`](site/)).
 
 A **read-only** incident copilot that runs inside your organisation, installed with one Helm chart into any
 Kubernetes cluster. It groups the alerts of one problem into one incident, gathers context from every layer
@@ -41,20 +40,25 @@ Alert inputs ─▶ grouping (one problem = one incident, storms folded)
 
 `make run` serves the UI at `http://localhost:8080/ui/` (no build step, no external requests, works air-gapped).
 
-- **Overview:** open incidents, root cause accuracy and fix accuracy from operator ratings, rating coverage,
-  time to analysis (p50/p95), cloud usage, incidents per day, accuracy per category, and whether the reported
-  confidence matches how often the copilot was right.
-- **Incidents:** filter by status and category, search; each row shows the root cause, confidence, which AI
-  answered (rules, a local model or the cloud) and how long it took.
-- **Incident detail:** root cause with evidence and confidence reasons, the fix (runbook steps, proposed diff,
-  PR link), signals, Drain3 log patterns, metrics, recent changes, the cloud second opinion with exactly what
-  was sent, a response-time waterfall per stage and per collector, every model call with tokens and latency,
-  the audit timeline, and acknowledge / resolve.
+The menu on the left has three groups. Pages open with a short summary; the details are one click away.
+
+- **Overview:** a one-screen report: open incidents, actions waiting for approval, verified fixes, root cause
+  accuracy, time to analysis, the incidents that need attention, incidents per day, the top root causes and
+  the health of every integration. **Reports** has the detailed numbers: accuracy per model and category,
+  latency per stage, confidence calibration, local or cloud.
+- **Incidents** and **Alerts:** filter and search; the Alerts page filters by input.
+- **Incident detail:** the root cause with its main evidence, the fix (runbook steps, PR link, proposed diff),
+  the action plan with *Approve and run*, verification and rating. Signals, log patterns, metrics, changes,
+  the cloud second opinion, the deep investigation, the response-time waterfall, model calls, alert labels,
+  grouped alerts and the audit timeline sit in collapsed sections below.
 - **Rating:** operators mark the root cause and the fix as correct, partly correct or wrong and can write what
   the real cause was. Accuracy per model is computed from these ratings.
-- **Alerts:** the inputs with their counters and last error, and everything they received, including
-  duplicates and resolved notifications; a resolved notification closes its incident.
-- **Models:** the configured local models and cloud model, success rate, p50/p95 latency and token usage.
+- **Models** and **Knowledge:** the configured local and cloud models with their success rate, latency and
+  tokens; the fixes the copilot learned.
+- **Inputs, Collectors, Actions, Notifications:** what is configured in the Helm values (`config.inputs`,
+  `config.collectors`, `config.actions` with `config.policy`, `config.notifications`), read-only, with counters,
+  recent errors, which runbooks use each action, and *Send test* for channels. Secrets are never shown: only
+  the environment variable names, marked when the pod has them.
 
 Try it without a cluster: `make demo-ui` runs the recorded incidents into `out/aiops.db`, then `make run`.
 

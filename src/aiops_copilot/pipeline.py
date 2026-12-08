@@ -194,8 +194,11 @@ class Pipeline:
             incident.timings_ms["queue"] = max(0, int((utcnow() - received_at).total_seconds() * 1000))
         self._audit("alert_received", incident, alert=alert.name, labels=alert.labels)
 
-        reference = alert.startsAt or utcnow()
-        window = Window(start=reference - timedelta(minutes=self.s.context.window_minutes), end=utcnow())
+        now = utcnow()
+        # Some tools send a start time ahead of our clock (a test payload, clock skew); a window that ends
+        # before it starts makes Prometheus and Loki answer 400, so never look past now.
+        reference = min(alert.startsAt or now, now)
+        window = Window(start=reference - timedelta(minutes=self.s.context.window_minutes), end=now)
         incident.context = await self._collect(alert, target, window, incident.timings_ms)
         incident.timings_ms["collect"] = int((time.perf_counter() - t0) * 1000)
         tp = time.perf_counter()
