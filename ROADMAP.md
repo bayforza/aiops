@@ -3,7 +3,8 @@
 > Updated 2026-11-30. Decision record: [docs/adr/0001-hybrid-engines.md](docs/adr/0001-hybrid-engines.md).
 > This plan runs next to the weekly product roadmap in the README.
 > Rule: a feature is merged only if the eval shows a measurable gain and no new harm.
-> Autonomy stays at level 1: open PRs, never merge, never execute.
+> Default autonomy is level 1: open PRs, never merge. Level 2+ (ADR 0007) runs approved actions through a
+> delivery system (Argo CD, Flux, AWX, CI); the copilot itself never runs `kubectl apply/exec`.
 
 ## Architecture
 
@@ -32,6 +33,7 @@ Alertmanager ─▶ Collectors (K8s, Prometheus, Loki, Git)                  rea
                     │
                     ▼
             Approved runbook ─▶ code-generated patch ─▶ GitOps PR ─▶ human approval
+                    │                       or approved action (Argo CD / Flux / AWX / CI, level 2+)
                     │
                     └─▶ hash-chained audit · notification · UI · ITSM
 ```
