@@ -19,6 +19,10 @@ rules:
   - apiGroups: [events.k8s.io]
     resources: [events]
     verbs: [get, list, watch]
+  # Flux objects for the flux collector (sync history and readiness); read only.
+  - apiGroups: [kustomize.toolkit.fluxcd.io, helm.toolkit.fluxcd.io]
+    resources: [kustomizations, helmreleases]
+    verbs: [get, list, watch]
   - apiGroups: [authorization.k8s.io]
     resources: [selfsubjectaccessreviews]
     verbs: [create]

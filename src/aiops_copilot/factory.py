@@ -9,6 +9,7 @@ from .actions import ActionRunner, GitOpsActor
 from .audit import AuditLog
 from .collectors import (
     DatabaseCollector,
+    ExternalCollector,
     GitChangesCollector,
     KubernetesCollector,
     LogSearchCollector,
@@ -64,6 +65,7 @@ def build_pipeline(s: Settings, store=None) -> Pipeline:
     collectors.append(GitChangesCollector(s.gitops.repo_path, s.gitops.manifests_dir))
     if s.git.repos:
         collectors.append(RemoteGitCollector(s.git.repos))
+    collectors.extend(ExternalCollector(c, s.kubernetes) for c in s.collectors if c.enabled)
 
     llms = [_local_client(c) for c in [s.llm, *s.local_llms] if c.enabled]
     return Pipeline(
