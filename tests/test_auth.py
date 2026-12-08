@@ -128,3 +128,11 @@ def test_ldap_flow_against_an_offline_directory(monkeypatch):
             raise AssertionError(f"{bad} should fail")
         except AuthError:
             pass
+
+
+def test_login_page_assets_are_open(settings, runbooks, monkeypatch):
+    # The login page loads its translations before anyone is signed in.
+    c = make_client(settings, runbooks, monkeypatch)
+    for path in ("/ui/login.html", "/ui/login.js", "/ui/i18n.js", "/ui/app.css"):
+        assert c.get(path, follow_redirects=False).status_code == 200, path
+    assert c.get("/ui/app.js", follow_redirects=False).status_code in (302, 307)

@@ -41,6 +41,8 @@ Alert inputs ─▶ grouping (one problem = one incident, storms folded)
 `make run` serves the UI at `http://localhost:8080/ui/` (no build step, no external requests, works air-gapped).
 
 The menu on the left has three groups. Pages open with a short summary; the details are one click away.
+The UI is in English or Turkish (the EN/TR switch in the top bar, or the browser language); translations live
+in `src/aiops_copilot/ui/i18n.js`.
 
 - **Overview:** a one-screen report: open incidents, actions waiting for approval, verified fixes, root cause
   accuracy, time to analysis, the incidents that need attention, incidents per day, the top root causes and

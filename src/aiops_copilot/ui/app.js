@@ -2,6 +2,8 @@
 "use strict";
 
 const $app = document.getElementById("app");
+// Translations (i18n.js): rendered text is translated in place; t() is for fragments with markup inside.
+const t = (key, vars = {}, fallback = "") => (window.I18N ? window.I18N.t(key, vars, fallback) : fallback || key);
 const state = { info: null, filters: { status: "", category: "", q: "" }, timer: null };
 
 // ---------- helpers ----------
@@ -432,7 +434,7 @@ function verificationBlock(v, info) {
       <button class="btn primary" id="applied" style="margin-top:8px">Fix applied, start watching</button>`;
   }
   const learned = v.learned ? `<p class="muted">Learned: worked ${v.learned.worked}× · failed ${v.learned.failed}× · ${v.learned.trusted ? "answered from memory from now on" : "not trusted yet"}</p>` : "";
-  return `<p>${badge(v.status, `b-${v.status}`)} applied ${when(v.applied_at)} by ${esc(v.applied_by)} (${esc(v.source)})</p>
+  return `<p>${badge(v.status, `b-${v.status}`)} <span>applied</span> ${when(v.applied_at)} <span>by</span> ${esc(v.applied_by)} (${esc(v.source)})</p>
     ${v.status === "watching" ? `<p class="muted">Watching until ${esc(new Date(v.until).toLocaleString())}; ${(v.checks || []).length} checks without recurrence.</p>` : `<p>${esc(v.reason || "")}</p>`}
     ${v.note ? `<p class="muted">${esc(v.note)}</p>` : ""}${learned}`;
 }
@@ -454,7 +456,7 @@ function actionPlan(inc, info) {
   if (!plan.length) return "";
   const waiting = plan.some((x) => x.status === "awaiting_approval");
   return `<div class="card"><h2>Actions</h2>
-    <p class="muted">From runbook <span class="chip">${esc(plan[0].runbook_id || "–")}</span>. Steps run in order through the configured tools; a failing step stops the rest.</p>
+    <p class="muted">${t("plan_from", { runbook: esc(plan[0].runbook_id || "–") }, 'From runbook <span class="chip">{runbook}</span>. Steps run in order through the configured tools; a failing step stops the rest.')}</p>
     <table><thead><tr><th>#</th><th>Action</th><th>Parameters</th><th>State</th><th>Decided</th><th>Result</th></tr></thead><tbody>
       ${plan.map((x) => `<tr><td>${esc(x.id)}</td><td><strong>${esc(x.action)}</strong> <span class="chip">${esc(x.kind)}</span></td>
         <td>${Object.entries(x.params || {}).map(([k, v]) => `<span class="chip">${esc(k)}=${esc(typeof v === "object" ? JSON.stringify(v) : v)}</span>`).join("")}</td>
@@ -466,7 +468,7 @@ function actionPlan(inc, info) {
       <input type="text" id="planNote" placeholder="Note for the audit log (optional)" style="flex:1">
       <button class="btn" data-plan="reject">Reject</button>
       <button class="btn primary" data-plan="approve">Approve and run</button></div>
-      <p class="muted">Needs the ${esc((info && info.approver_role) || "operator")} role. Every decision is in the audit log.</p>` : ""}
+      <p class="muted">${t("plan_role", { role: esc((info && info.approver_role) || "operator") }, "Needs the {role} role. Every decision is in the audit log.")}</p>` : ""}
   </div>`;
 }
 
@@ -502,7 +504,7 @@ const short = (t, n = 160) => (t && t.length > n ? `<span title="${esc(t)}">${es
 const chips = (xs) => (xs && xs.length ? xs.map((x) => `<span class="chip">${esc(x)}</span>`).join("") : dash);
 const kvChips = (o) => (o && Object.keys(o).length ? Object.entries(o).map(([k, v]) => `<span class="chip">${esc(k)}=${esc(typeof v === "object" ? JSON.stringify(v) : v)}</span>`).join("") : dash);
 const creds = (cs) => (cs && cs.length ? cs.map((c) => `<span class="chip" title="${c.set ? "set" : "not set in the pod"}"><span class="dot ${c.set ? "ok" : "bad"}"></span>${esc(c.env)}</span>`).join("") : '<span class="muted">none</span>');
-const valuesNote = (path, doc) => `<div class="note">Configured in the Helm values under <code>${esc(path)}</code> (see <code>${esc(doc)}</code>). Change them there and run <code>helm upgrade</code>; this page only shows them. Secrets stay in the Secret: only the variable names are shown, with a green dot when the pod has them.</div>`;
+const valuesNote = (path, doc) => `<div class="note">${t("note_values", { path: esc(path), doc: esc(doc) }, "Configured in the Helm values under <code>{path}</code> (see <code>{doc}</code>). Change them there and run <code>helm upgrade</code>; this page only shows them. Secrets stay in the Secret: only the variable names are shown, with a green dot when the pod has them.")}</div>`;
 const stateDot = (bad, warn) => `<span class="dot ${bad ? "bad" : warn ? "warn" : "ok"}"></span>`;
 
 async function viewInputs() {
@@ -560,7 +562,7 @@ async function viewActions() {
       ${kpi("Auto-approved steps", p.auto_approve.length, p.auto_approve.length ? p.auto_approve.map(esc).join(", ") : "none: every step waits")}
       ${kpi("Verify after actions", p.verify_after_actions ? "yes" : "no", p.environment === "live" ? `live: actions ${p.allow_actions ? "allowed" : "not allowed"}` : "lab environment")}
     </div>
-    ${p.autonomy_level < 2 ? `<div class="note">Actions only run from autonomy level 2 (<code>policy.autonomy_level</code>). At this level they are listed but never planned.</div>` : ""}
+    ${p.autonomy_level < 2 ? `<div class="note">${t("note_level", {}, "Actions only run from autonomy level 2 (<code>policy.autonomy_level</code>). At this level they are listed but never planned.")}</div>` : ""}
     <div class="cards">${v.actions.map((a) => {
       const runs = a.runs || {};
       const total = Object.values(runs).reduce((n, x) => n + x, 0);

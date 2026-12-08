@@ -38,7 +38,8 @@ make doctor      # ENV=mac by default; on Windows: .\scripts\ops\ops.ps1 doctor
 
 ## Code conventions
 
-- English in code, docs and user-facing messages.
+- English in code, docs and user-facing messages. The web UI is also translated to Turkish: a new UI string needs
+  an entry (or a pattern) in `src/aiops_copilot/ui/i18n.js`.
 - File IO always with `encoding="utf-8"` (the code runs on Windows).
 - New settings go in `config.py` with a comment, and in `environments/*.example.yaml` / `config.example.yaml`.
 - The copilot's own cluster access is read-only. Remediation is a proposed patch or PR, or (autonomy level 2+,
