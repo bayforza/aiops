@@ -53,6 +53,8 @@ def compute(incidents: list[Incident], votes: dict[str, dict[str, Any]], alerts:
     routes: Counter[str] = Counter()
     status: Counter[str] = Counter()
     per_day: Counter[str] = Counter()
+    # ROADMAP L6: the local-first goal over time. Cloud use should fall month by month while accuracy holds.
+    months: dict[str, dict[str, Any]] = {}
     conf_by_vote: dict[str, list[float]] = defaultdict(list)
     cloud_agreed = cloud_asked = 0
 
@@ -62,6 +64,15 @@ def compute(incidents: list[Incident], votes: dict[str, dict[str, Any]], alerts:
         status[inc.status] += 1
         routes[a.route] += 1
         per_day[inc.created_at.strftime("%Y-%m-%d")] += 1
+        mo = months.setdefault(inc.created_at.strftime("%Y-%m"), {"incidents": 0, "cloud": 0, "cloud_calls": 0,
+                                                                  "local_model": 0, "no_model": 0, "_rc": _Acc()})
+        mo["incidents"] += 1
+        cloud_calls = sum(1 for c in inc.model_calls if c.kind == "cloud")
+        mo["cloud"] += int(cloud_calls > 0)
+        mo["cloud_calls"] += cloud_calls
+        mo["local_model"] += int(any(c.kind == "local" for c in inc.model_calls))
+        mo["no_model"] += int(not inc.model_calls)
+        mo["_rc"].add(v.get("root_cause"))
         rc.add(v.get("root_cause"))
         fix.add(v.get("fix"))
         if v.get("root_cause") in VOTES:
@@ -132,6 +143,11 @@ def compute(incidents: list[Incident], votes: dict[str, dict[str, Any]], alerts:
                   "rate": round(cloud_asked / n, 3) if n else None},
         "confidence_by_vote": {k: avg(v) for k, v in conf_by_vote.items()},
         "per_day": dict(sorted(per_day.items())),
+        "per_month": [{"month": k, "incidents": m["incidents"], "cloud": m["cloud"], "cloud_calls": m["cloud_calls"],
+                       "cloud_rate": round(m["cloud"] / m["incidents"], 3),
+                       "local_model_rate": round(m["local_model"] / m["incidents"], 3),
+                       "no_model_rate": round(m["no_model"] / m["incidents"], 3),
+                       "root_cause": m["_rc"].out()} for k, m in sorted(months.items())],
         # The product goal: fewer model calls over time. Memory answers ask no model at all.
         "no_model": {
             "memory": sum(1 for i in incidents if i.analysis.answered_by.get("kind") == "memory"),

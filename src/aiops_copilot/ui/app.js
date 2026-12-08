@@ -177,6 +177,10 @@ async function viewReports() {
         <p class="muted">Average confidence the copilot reported, grouped by how operators rated the root cause. A well calibrated copilot is confident when right and unsure when wrong.</p>
         <table><tbody>${["correct", "partial", "wrong"].map((k) => `<tr><td>${voteBadge(k)}</td><td class="num">${meter(s.confidence_by_vote[k])}</td></tr>`).join("")}</tbody></table>
       </div>
+      <div class="card"><h2>Cloud use per month</h2>
+        <p class="muted">The goal: the cloud is asked less every month while root cause accuracy holds.</p>
+        ${monthTable(s.per_month || [])}
+      </div>
       <div class="card"><h2>Local or cloud</h2>
         <table><tbody>
           <tr><td>Answered locally</td><td class="num">${s.routes.local || 0}</td></tr>
@@ -187,6 +191,15 @@ async function viewReports() {
         </tbody></table>
       </div>
     </div>`;
+}
+
+function monthTable(rows) {
+  if (!rows.length) return '<div class="empty">No incidents yet</div>';
+  return `<div class="tablewrap"><table><thead><tr><th>Month</th><th class="num">Incidents</th><th class="num">Cloud asked</th><th class="num">Local model</th><th class="num">No model</th><th class="num">Root cause accuracy</th></tr></thead><tbody>
+    ${rows.map((r) => `<tr><td class="mono">${esc(r.month)}</td><td class="num">${r.incidents}</td>
+      <td class="num" title="${r.cloud_calls} calls">${pct(r.cloud_rate)}</td><td class="num">${pct(r.local_model_rate)}</td>
+      <td class="num">${pct(r.no_model_rate)}</td><td class="num" title="${esc(accHint(r.root_cause))}">${meter(r.root_cause.accuracy)}</td></tr>`).join("")}
+  </tbody></table></div>`;
 }
 
 function answererTable(rows) {
