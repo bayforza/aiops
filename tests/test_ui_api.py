@@ -180,3 +180,20 @@ def test_ui_api_end_to_end(settings, runbooks):
         info = client.get("/api/info").json()
         assert info["cloud"]["enabled"] is False and info["local_models"] == []
         assert client.get("/api/incidents/nope").status_code == 404
+
+
+def test_cloud_use_per_month():
+    from datetime import UTC, datetime
+
+    from aiops_copilot.models import Incident, ModelCall, Target
+
+    def inc(i: int, month: int, calls: list[str]) -> Incident:
+        return Incident(id=f"i{i}", alert=Alert(labels={"alertname": "X"}), target=Target(),
+                        created_at=datetime(2026, month, 3, tzinfo=UTC),
+                        model_calls=[ModelCall(name=k, model="m", kind=k, ok=True, ms=10) for k in calls])
+
+    rows = compute([inc(1, 11, ["local", "cloud"]), inc(2, 11, ["local"]), inc(3, 12, []), inc(4, 12, ["local"])],
+                   {"i1": {"root_cause": "correct"}}, [])["per_month"]
+    assert [r["month"] for r in rows] == ["2026-11", "2026-12"]
+    assert rows[0]["cloud_rate"] == 0.5 and rows[0]["cloud_calls"] == 1 and rows[0]["root_cause"]["accuracy"] == 1.0
+    assert rows[1]["cloud_rate"] == 0.0 and rows[1]["no_model_rate"] == 0.5 and rows[1]["local_model_rate"] == 0.5

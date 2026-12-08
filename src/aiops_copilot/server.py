@@ -68,7 +68,7 @@ class LoginIn(BaseModel):
 
 # Which role each write endpoint needs; every other /api call needs "viewer" when auth is on.
 _WRITE_ROLE = "operator"
-_OPEN_PATHS = ("/healthz", "/api/login", "/api/logout", "/ui/login.html", "/ui/app.css", "/ui/login.js")
+_OPEN_PATHS = ("/healthz", "/api/login", "/api/logout", "/ui/login.html", "/ui/app.css", "/ui/login.js", "/ui/i18n.js")
 
 
 def summary(inc: Incident, vote: dict[str, Any] | None) -> dict[str, Any]:

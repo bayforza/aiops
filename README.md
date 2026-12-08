@@ -9,7 +9,9 @@ A **read-only** incident copilot that runs inside your organisation, installed w
 Kubernetes cluster. It groups the alerts of one problem into one incident, gathers context from every layer
 (Kubernetes, Prometheus, Loki / Elasticsearch / OpenSearch / Graylog, Tempo / Jaeger, VMware, Nutanix,
 databases, the network, Git), finds the root cause with rules and a **local LLM**, and proposes the fix as a
-**pull request** or runbook. It never executes anything itself and never merges.
+**pull request** or runbook. Its own cluster access is read-only and it never merges. If you allow it, an
+approved fix can run as an **action through your delivery system** (Argo CD, Flux, AWX, a CI pipeline), never
+with `kubectl` by the copilot. Every step can be announced in Slack, Teams, e-mail or your on-call tool.
 
 After a fix is applied it **watches for 24 hours**. If the problem stays gone, it learns the root cause and fix,
 and the next time the same problem appears it answers **from memory, without asking any model**. The cloud is
@@ -29,18 +31,21 @@ Alert inputs ─▶ grouping (one problem = one incident, storms folded)
                                                          │
                                                          ▼
                evidence score + policy gate ─▶ runbook ─▶ GitOps PR / manual steps (a human approves)
+                                                         │      or approved action (Argo CD / Flux / AWX / CI)
                                                          │
                                                          ▼
                          fix applied ─▶ 24 h verification ─▶ worked / failed ─▶ memory + LoRA training data
 ```
 
-![Incident overview (demo data from the recorded incidents, mocked models)](docs/images/ui-overview.png)
+![Overview page (kind lab)](docs/images/ui-overview.png)
 
 ## Incident UI
 
 `make run` serves the UI at `http://localhost:8080/ui/` (no build step, no external requests, works air-gapped).
 
 The menu on the left has three groups. Pages open with a short summary; the details are one click away.
+The UI is in English or Turkish (the EN/TR switch in the top bar, or the browser language); translations live
+in `src/aiops_copilot/ui/i18n.js`.
 
 - **Overview:** a one-screen report: open incidents, actions waiting for approval, verified fixes, root cause
   accuracy, time to analysis, the incidents that need attention, incidents per day, the top root causes and
@@ -62,7 +67,7 @@ The menu on the left has three groups. Pages open with a short summary; the deta
 
 Try it without a cluster: `make demo-ui` runs the recorded incidents into `out/aiops.db`, then `make run`.
 
-![Incident detail (demo data, mocked models)](docs/images/ui-incident.png)
+![Incident detail with the action plan (kind lab)](docs/images/ui-incident.png)
 
 ## Install
 
@@ -91,6 +96,9 @@ Opsgenie / JSM, any webhook) by event and filter: [docs/notifications.md](docs/n
 - **Local first.** Rules and memory before the local model, the local model before HolmesGPT, the cloud last and
   never for local-only namespaces or classified data.
 - **Every layer.** Infrastructure, database and network categories with their own rules and runbooks.
+- **Plugs into the tools you have.** Alerts from 15 tools, collectors for GitOps, CI and log platforms, actions
+  through Argo CD, Flux, AWX or CI, notifications to chat and on-call. All of it is set in the Helm values and
+  shown read-only in the UI (English or Turkish), with health and recent errors per integration.
 
 ## Design principles
 
@@ -172,6 +180,11 @@ make scenario-config-error  # notification-svc missing ConfigMap → manual reco
 make scenario-reset
 ```
 
+To try an approved action end to end: `make lab-argocd` installs Argo CD and the payment-gateway Application,
+then upgrade the chart with `examples/lab-actions-values.yaml` and an Argo CD token (the commands are at the top
+of that file). After `make scenario-bad-deploy` the incident's action plan shows the `argocd-sync` step waiting
+for approval; *Approve and run* rolls back through Argo CD. See [docs/actions.md](docs/actions.md).
+
 The alert arrives within 1-2 minutes. Results:
 
 - `out/incidents/<id>.json`: the full analysis (signals, evidence, root cause, timings)
@@ -246,7 +259,9 @@ The model writes `root_cause` in the language set by `llm.language` (default `en
 | `src/aiops_copilot/actions/` | GitOps patches and opening PRs |
 | `src/aiops_copilot/store.py` | SQLite store: incidents, received alerts, operator ratings |
 | `src/aiops_copilot/stats.py` | Accuracy, model usage and latency numbers for the UI |
-| `src/aiops_copilot/ui/` | The incident UI (plain HTML/CSS/JS) |
+| `src/aiops_copilot/ui/` | The incident UI (plain HTML/CSS/JS); `i18n.js` holds the Turkish translations |
+| `src/aiops_copilot/integrations.py` | Read-only views of inputs, collectors, actions and channels for the UI (no secrets) |
+| `site/` | The Academy: animated walkthrough, published to GitHub Pages |
 | `runbooks/` | Approved fixes (the model only picks from these) |
 | `gitops/apps/` | Demo applications and failure scenarios |
 | `environments/` | `base.yaml` + one file per environment (`mac.yaml` lab, `ops.example.yaml` live) |
@@ -270,6 +285,7 @@ The model writes `root_cause` in the language set by `llm.language` (default `en
 | 3d | Helm chart (copilot + Ollama + pgvector), login with LDAP / Active Directory, VMware, Nutanix, databases, network, Elasticsearch/OpenSearch/Graylog, Tempo/Jaeger, GitHub/GitLab, HolmesGPT adapter | This release |
 | 3e | Buttons in Slack and in Teams through a bot (rate, mark fix applied; signed callbacks), links in Teams webhook cards | This release |
 | 3f | Integrations: alert inputs from 15 tools, notification channels (Slack, Teams, e-mail, Grafana IRM, PagerDuty, Opsgenie, webhook), approved actions (Argo CD, Flux, AWX, GitHub/GitLab/Jenkins/Azure DevOps pipelines), collectors for Argo CD, Flux, CI, Splunk, Datadog, Dynatrace; Academy lessons for each | This release |
+| 3g | Simpler UI: left menu, one-screen overview, Reports page, integration pages (inputs, collectors, actions, notifications), Turkish UI; Academy without scenarios | This release |
 | 4 | Remediation: Terraform plan + approval, Jira/ServiceNow tickets (Argo CD sync, AWX and verification after actions shipped in 3f) | Planned |
 | E1-E6 | Engines: k8sgpt as a signal provider, HolmesGPT as deep investigation, behind our decision layer. See [ROADMAP.md](ROADMAP.md) | E1 done |
 | 3c | Two environments: Mac lab + live cluster from Windows (poll mode, read-only SA, live guardrails, doctor) | Done |

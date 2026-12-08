@@ -9,7 +9,7 @@
 <body>
   <main class="login-wrap">
     <form class="card login" id="login" autocomplete="on">
-      <h1>AIOps Copilot</h1>
+      <h1>AIOps Copilot <span id="langbox" style="float:right"></span></h1>
       <p class="muted">Sign in with your account or your directory (LDAP / Active Directory) user.</p>
       <label for="username">User name</label>
       <input type="text" id="username" name="username" autocomplete="username" required autofocus>
@@ -19,6 +19,7 @@
       <div class="err" id="err" role="alert"></div>
     </form>
   </main>
+  <script src="i18n.js"></script>
   <script src="login.js"></script>
 </body>
 </html>
