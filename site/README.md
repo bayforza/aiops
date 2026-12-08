@@ -6,7 +6,8 @@ verification loop, the inputs, collectors, approved actions and notifications.
 
 The map has five groups: inputs (left), collectors (top), the six analysis steps inside the cluster
 (centre, numbered 1-6), actions and notifications (right). Older lesson node ids that were merged into
-one box are mapped in `ALIAS` in `lessons.js`.
+one box are mapped in `ALIAS` in `lessons.js`. The lessons explain the concepts and how to connect your
+tools; to run the failure scenarios, use the kind lab (`make scenario-*`, see the main README).
 
 Static files only (no build, no external requests). Preview locally:
 
