@@ -19,6 +19,10 @@ spec:
             matchLabels:
               kubernetes.io/metadata.name: {{ . }}
         {{- end }}
+        {{- range .Values.networkPolicy.allowCIDRs }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
       ports:
         - port: http
 {{- if .Values.ollama.enabled }}

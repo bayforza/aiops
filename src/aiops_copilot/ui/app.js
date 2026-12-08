@@ -367,17 +367,27 @@ async function viewKnowledge() {
 
 // ---------- alerts ----------
 async function viewAlerts() {
-  const rows = await api("/api/alerts");
+  const [rows, inputs] = [await api("/api/alerts"), await api("/api/inputs")];
+  const source = location.hash.split("?source=")[1] || "";
+  const shown = source ? rows.filter((r) => r.labels.aiops_source === decodeURIComponent(source)) : rows;
+  const hidden = ["alertname", "severity", "aiops_source", "aiops_source_kind"];
   const dec = { queued: "", analysed: "b-local", grouped: "b-grouped", deduplicated: "", resolved: "b-resolved", failed: "b-wrong" };
   $app.innerHTML = `
-    <div class="pagehead"><h1>Alerts</h1><span class="sub">Everything Alertmanager sent, including duplicates and resolved notifications</span></div>
-    <div class="card tablewrap">${rows.length ? `<table><thead><tr><th>Received</th><th>Alert</th><th>Severity</th><th>State</th><th>What happened</th><th>Labels</th><th>Incident</th></tr></thead><tbody>
-      ${rows.map((r) => `<tr>
-        <td>${when(r.received_at)}</td><td><strong>${esc(r.name)}</strong>${r.annotations.summary ? `<div class="muted">${esc(r.annotations.summary)}</div>` : ""}</td>
+    <div class="pagehead"><h1>Alerts</h1><span class="sub">Everything the inputs received, including duplicates and resolved notifications</span></div>
+    <div class="card tablewrap"><h2>Inputs</h2><table><thead><tr><th>Name</th><th>Kind</th><th>How</th><th class="num">Alerts</th><th>Last OK</th><th>Last error</th></tr></thead><tbody>
+      ${inputs.map((x) => `<tr><td><a href="#/alerts?source=${encodeURIComponent(x.name)}">${esc(x.name)}</a></td><td><span class="chip">${esc(x.kind)}</span></td>
+        <td class="mono">${x.path ? `POST ${esc(x.path)}` : esc(x.mode)}</td><td class="num">${x.received}</td>
+        <td>${x.last_ok ? when(x.last_ok) : '<span class="muted">–</span>'}</td>
+        <td>${x.last_error ? `<span style="color:var(--bad)">${esc(x.last_error)}</span>` : '<span class="muted">–</span>'}</td></tr>`).join("")}
+    </tbody></table>${source ? `<p class="muted">Showing alerts from ${esc(decodeURIComponent(source))} only. <a href="#/alerts">Show all</a></p>` : ""}</div>
+    <div class="card tablewrap">${shown.length ? `<table><thead><tr><th>Received</th><th>Source</th><th>Alert</th><th>Severity</th><th>State</th><th>What happened</th><th>Labels</th><th>Incident</th></tr></thead><tbody>
+      ${shown.map((r) => `<tr>
+        <td>${when(r.received_at)}</td><td>${r.labels.aiops_source ? `<span class="chip">${esc(r.labels.aiops_source)}</span>` : '<span class="muted">–</span>'}</td>
+        <td><strong>${esc(r.name)}</strong>${r.annotations.summary ? `<div class="muted">${esc(r.annotations.summary)}</div>` : ""}</td>
         <td>${r.labels.severity ? badge(r.labels.severity, `b-${r.labels.severity}`) : "–"}</td>
         <td>${badge(r.status, r.status === "firing" ? "b-open" : "b-resolved")}</td>
         <td>${badge(r.decision, dec[r.decision] || "")}</td>
-        <td>${Object.entries(r.labels).filter(([k]) => !["alertname", "severity"].includes(k)).map(([k, v]) => `<span class="chip">${esc(k)}=${esc(v)}</span>`).join("")}</td>
+        <td>${Object.entries(r.labels).filter(([k]) => !hidden.includes(k)).map(([k, v]) => `<span class="chip">${esc(k)}=${esc(v)}</span>`).join("")}</td>
         <td>${r.incident_id ? `<a href="#/incident/${esc(r.incident_id)}" class="mono">${esc(r.incident_id)}</a>` : "–"}</td>
       </tr>`).join("")}
     </tbody></table>` : '<div class="empty">No alerts received yet.</div>'}</div>`;
@@ -408,7 +418,7 @@ async function viewModels() {
 // ---------- router ----------
 async function route() {
   const h = location.hash.replace(/^#\/?/, "");
-  const [page, arg] = h.split("/");
+  const [page, arg] = h.split("?")[0].split("/");
   const key = page === "incident" ? "incidents" : page || "dashboard";
   document.querySelectorAll(".tabs a").forEach((a) => a.classList.toggle("active", a.dataset.route === key));
   try {

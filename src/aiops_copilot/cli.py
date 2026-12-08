@@ -88,25 +88,23 @@ def main(argv: list[str] | None = None) -> int:
         import uvicorn
 
         from .correlate import Correlator
+        from .inputs import InputHub
         from .server import create_app
         from .verify import Verifier
 
-        poller = None
-        if settings.alert_source.mode == "poll":
-            from .alertsource import AlertmanagerPoller
-
-            poller = AlertmanagerPoller(settings.alert_source)
+        inputs = InputHub.from_settings(settings)
         host = args.host or settings.server.host
         port = args.port or settings.server.port
         correlator = Correlator(settings.correlation, store)
         verifier = Verifier(settings.verification, store, correlator, pipeline.knowledge, pipeline.audit,
                             github_token_env=settings.gitops.token_env)
-        app = create_app(pipeline, store=store, poller=poller, correlator=correlator, verifier=verifier)
+        app = create_app(pipeline, store=store, correlator=correlator, verifier=verifier, inputs=inputs)
         if not settings.auth.enabled and host not in ("127.0.0.1", "localhost"):
             logging.getLogger("aiops").warning("auth.enabled is false: anyone who reaches %s:%s can use the UI",
                                                host, port)
         env = settings.environment
-        print(f"environment: {env.name} ({env.kind}), alerts: {settings.alert_source.mode}")
+        print(f"environment: {env.name} ({env.kind}), inputs: "
+              + ", ".join(f"{i['name']} ({i['kind']}, {i['mode']})" for i in inputs.summary()))
         print(f"UI: http://localhost:{port}/ui/")
         uvicorn.run(app, host=host, port=port)
         return 0

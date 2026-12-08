@@ -11,8 +11,13 @@ config:
   environment:
     name: mac-kind
     kind: lab
-  alert_source:
-    mode: webhook           # deploy/monitoring/kube-prometheus-values.yaml points Alertmanager at this service
+  inputs:
+    # deploy/monitoring/kube-prometheus-values.yaml points Alertmanager at /webhook/alertmanager.
+    - {name: alertmanager, kind: alertmanager}
+    # Grafana Alerting (the lab Grafana): a webhook contact point to /webhook/grafana.
+    - {name: grafana, kind: grafana}
+    # Anything else in the lab: curl a JSON body to /webhook/generic (docs/inputs.md).
+    - {name: generic, kind: generic}
   prometheus:
     url: http://kps-kube-prometheus-stack-prometheus.monitoring.svc:9090
   loki:
