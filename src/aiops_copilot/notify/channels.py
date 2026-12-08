@@ -6,6 +6,7 @@ import asyncio
 import os
 import smtplib
 import ssl
+import time
 from email.message import EmailMessage
 from typing import Any
 
@@ -163,6 +164,57 @@ class TeamsChannel(Channel):
 
     async def send(self, msg: Message) -> None:
         _check(await self.client.post(self.endpoint(), json=self.payload(msg)))
+
+
+class TeamsBotChannel(TeamsChannel):
+    """A Teams bot (Azure Bot registration): posts the card into a channel and takes button clicks back at
+    /teams/messages (server.py). Rating and "fix applied" only; approving actions stays in the UI."""
+
+    TOKEN_URL = "https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token"
+
+    def __init__(self, cfg: NotificationConfig, client: httpx.AsyncClient):
+        super().__init__(cfg, client)
+        self._token: tuple[str, float] | None = None
+
+    def secrets(self) -> list[str]:
+        return [self.cfg.token_env] if self.cfg.token_env else []
+
+    def card(self, msg: Message) -> dict[str, Any]:
+        card = self.payload(msg)["attachments"][0]
+        content = card["content"]
+        if msg.incident_id:
+            submit = []
+            if msg.event in RATE_EVENTS:
+                submit += [{"type": "Action.Submit", "title": t, "data": {"aiops": "rate", "vote": v,
+                                                                          "incident": msg.incident_id}}
+                           for t, v in (("Root cause correct", "correct"), ("Partly", "partial"),
+                                        ("Wrong", "wrong"))]
+            if msg.event in APPLIED_EVENTS:
+                submit.append({"type": "Action.Submit", "title": "Fix applied",
+                               "data": {"aiops": "applied", "incident": msg.incident_id}})
+            # The bot takes clicks itself: drop the ?do= links the webhook card uses instead.
+            links = [a for a in content.get("actions", []) if "?do=" not in a.get("url", "")]
+            content["actions"] = submit + links
+        return card
+
+    async def token(self) -> str:
+        if self._token and self._token[1] > time.time() + 60:
+            return self._token[0]
+        b = self.cfg.bot
+        resp = _check(await self.client.post(self.TOKEN_URL.format(tenant=b.tenant_id), data={
+            "grant_type": "client_credentials", "client_id": b.app_id,
+            "client_secret": _env(self.cfg.token_env, "teams bot client secret"),
+            "scope": "https://api.botframework.com/.default"}))
+        data = resp.json()
+        self._token = (data["access_token"], time.time() + int(data.get("expires_in", 3600)))
+        return self._token[0]
+
+    async def send(self, msg: Message) -> None:
+        b = self.cfg.bot
+        body = {"isGroup": True, "channelData": {"channel": {"id": self.cfg.channel}, "tenant": {"id": b.tenant_id}},
+                "activity": {"type": "message", "summary": msg.title[:200], "attachments": [self.card(msg)]}}
+        _check(await self.client.post(f"{b.service_url.rstrip('/')}/v3/conversations", json=body,
+                                      headers={"Authorization": f"Bearer {await self.token()}"}))
 
 
 class EmailChannel(Channel):
@@ -347,6 +399,7 @@ class WebhookChannel(Channel):
 
 
 CHANNELS: dict[str, type[Channel]] = {
-    "slack": SlackChannel, "teams": TeamsChannel, "email": EmailChannel, "grafana_irm": GrafanaIrmChannel,
+    "slack": SlackChannel, "teams": TeamsChannel, "teams_bot": TeamsBotChannel, "email": EmailChannel,
+    "grafana_irm": GrafanaIrmChannel,
     "pagerduty": PagerDutyChannel, "opsgenie": OpsgenieChannel, "webhook": WebhookChannel,
 }

@@ -28,6 +28,9 @@ from .inputs import InputError, InputHub
 from .models import ActionRecord, Alert, Incident, utcnow
 from .notify import step_record
 from .notify.channels import SLACK_ACTIONS
+from .notify.teamsbot import BotAuthError, BotTokenVerifier
+from .notify.teamsbot import click as teams_click
+from .notify.teamsbot import tenant as teams_tenant
 from .pipeline import Pipeline
 from .stats import compute
 from .store import Store
@@ -88,7 +91,8 @@ def summary(inc: Incident, vote: dict[str, Any] | None) -> dict[str, Any]:
 
 def create_app(pipeline: Pipeline, dedupe_seconds: int = 900, max_concurrent: int = 1,
                store: Store | None = None, poller: Any = None, correlator: Correlator | None = None,
-               verifier: Any = None, auth: Authenticator | None = None, inputs: InputHub | None = None) -> FastAPI:
+               verifier: Any = None, auth: Authenticator | None = None, inputs: InputHub | None = None,
+               bot_verifier: BotTokenVerifier | None = None) -> FastAPI:
     """inputs: the alert sources (webhook adapters and pollers); default: built from the settings.
     poller: an extra poller object with poll_once() (kept for older callers and tests).
     correlator: alert grouping (defaults to one built from the settings). verifier: post-action
@@ -126,8 +130,8 @@ def create_app(pipeline: Pipeline, dedupe_seconds: int = 900, max_concurrent: in
         path = request.url.path
         if auth is None or path.startswith(_OPEN_PATHS):
             return await call_next(request)
-        if path.startswith("/webhook/") or path == "/slack/interactions":
-            # Each input checks its own token (or auth.webhook_token_env); Slack clicks carry a signature.
+        if path.startswith("/webhook/") or path in ("/slack/interactions", "/teams/messages"):
+            # Each input checks its own token (or auth.webhook_token_env); Slack and Teams clicks are signed.
             return await call_next(request)
         user = auth.read(request.cookies.get(COOKIE))
         if user is None:
@@ -142,6 +146,7 @@ def create_app(pipeline: Pipeline, dedupe_seconds: int = 900, max_concurrent: in
     def current_user(request: Request) -> User | None:
         return getattr(request.state, "user", None)
     recent: dict[str, float] = {}
+    bot_verifier = bot_verifier or BotTokenVerifier()
     knowledge = pipeline.knowledge
     # One analysis at a time by default: a CPU-hosted model serves requests sequentially anyway.
     sem = asyncio.Semaphore(max_concurrent)
@@ -478,27 +483,75 @@ def create_app(pipeline: Pipeline, dedupe_seconds: int = 900, max_concurrent: in
         replies = []
         for act in payload.get("actions") or []:
             what = SLACK_ACTIONS.get(act.get("action_id", ""))
-            inc = store.get_incident(str(act.get("value") or "")) if what else None
-            if what is None or inc is None:
-                continue
-            kind, vote = what
-            if kind == "rate":
-                await record_feedback(inc, vote, None, None, who, via="slack")
-                replies.append(f"Thanks, root cause of {inc.id} rated {vote}.")
-            elif verifier is None or not pipeline.s.verification.enabled:
-                replies.append("Verification is disabled; nothing to start.")
-            elif inc.verification is not None:
-                replies.append(f"{inc.id}: the fix was already marked applied ({inc.verification.get('status')}).")
-            else:
-                verifier.start(inc, by=who, source="slack", note="marked applied in Slack")
-                replies.append(f"Watching {inc.id} for {pipeline.s.verification.window_hours} h to see if the fix "
-                               "holds.")
+            if what is not None and (r := await chat_action(what[0], what[1], str(act.get("value") or ""),
+                                                            who, "slack")):
+                replies.append(r)
         url = payload.get("response_url")
         if replies and isinstance(url, str) and url.startswith("https://hooks.slack.com/"):
             task = asyncio.create_task(_slack_reply(url, " ".join(replies)))
             tasks.add(task)
             task.add_done_callback(tasks.discard)
         return {"ok": True, "done": replies}
+
+    async def chat_action(kind: str, vote: str | None, incident_id: str, who: str, via: str) -> str | None:
+        """A button click from a chat tool: rate the root cause, or mark the fix applied. Returns the reply."""
+        inc = store.get_incident(incident_id)
+        if inc is None:
+            return None
+        if kind == "rate":
+            await record_feedback(inc, vote, None, None, who, via=via)
+            return f"Thanks, root cause of {inc.id} rated {vote}."
+        if verifier is None or not pipeline.s.verification.enabled:
+            return "Verification is disabled; nothing to start."
+        if inc.verification is not None:
+            return f"{inc.id}: the fix was already marked applied ({inc.verification.get('status')})."
+        verifier.start(inc, by=who, source=via, note=f"marked applied in {via.title()}")
+        return f"Watching {inc.id} for {pipeline.s.verification.window_hours} h to see if the fix holds."
+
+    def teams_bots() -> dict[str, Any]:
+        """app id -> TeamsBotChannel."""
+        chans = pipeline.notifier.channels if pipeline.notifier is not None else []
+        return {ch.cfg.bot.app_id: ch for ch in chans if ch.cfg.kind == "teams_bot" and ch.cfg.bot.app_id}
+
+    @app.post("/teams/messages")
+    async def teams_messages(request: Request) -> dict[str, Any]:
+        """Bot Framework activities for the teams_bot channel (docs/notifications.md#teams-bot): Action.Submit
+        clicks on our cards. Approving actions stays in the UI."""
+        bots = teams_bots()
+        if not bots:
+            raise HTTPException(404, "no teams_bot channel is configured")
+        try:
+            activity = await request.json()
+        except ValueError as exc:
+            raise HTTPException(400, "no activity") from exc
+        service_url = str(activity.get("serviceUrl") or "")
+        try:
+            claims = await bot_verifier.averify(request.headers.get("authorization", ""), list(bots), service_url)
+        except BotAuthError as exc:
+            raise HTTPException(401, str(exc)) from exc
+        bot = bots[claims["aud"]]
+        if teams_tenant(activity) != bot.cfg.bot.tenant_id:
+            raise HTTPException(403, "activity from another tenant")
+        what = teams_click(activity)
+        if what is None:
+            return {}  # installs, mentions, plain messages: nothing to do
+        frm = activity.get("from") or {}
+        who = f"teams:{frm.get('name') or frm.get('aadObjectId') or frm.get('id') or 'unknown'}"
+        reply = await chat_action(what[0], what[1], what[2], who, "teams")
+        if reply and service_url.startswith("https://"):
+            conv = (activity.get("conversation") or {}).get("id", "")
+            url = f"{service_url.rstrip('/')}/v3/conversations/{conv}/activities/{activity.get('id', '')}"
+            task = asyncio.create_task(_teams_reply(bot, url, reply))
+            tasks.add(task)
+            task.add_done_callback(tasks.discard)
+        return {"done": reply}
+
+    async def _teams_reply(bot: Any, url: str, text: str) -> None:
+        try:
+            await bot.client.post(url, json={"type": "message", "text": text},
+                                  headers={"Authorization": f"Bearer {await bot.token()}"})
+        except Exception:  # noqa: BLE001 - the click was recorded; the reply is a courtesy
+            log.warning("teams reply failed", exc_info=True)
 
     async def _slack_reply(url: str, text: str) -> None:
         try:

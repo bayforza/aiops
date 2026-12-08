@@ -156,7 +156,7 @@ and start the fix verification without opening the UI.
 
 | Event | Buttons |
 |---|---|
-| `incident.opened` | Root cause correct / Partly / Wrong, Fix applied |
+| `incident.opened` | Root cause correct / Partly / Wrong, Fix applied (Slack, Teams bot) |
 | `action.succeeded` | Fix applied |
 | `incident.resolved`, `verification.worked`, `verification.failed` | Root cause correct / Partly / Wrong |
 
@@ -179,9 +179,45 @@ be at most five minutes old; anything else gets 401. A rating is stored like one
 buttons only record feedback and start watching. **Approving actions stays in the UI**, behind login and the
 approver role.
 
-**Teams:** a Workflows webhook cannot send clicks back. With `interactive: true` the card gets two more links,
-*Rate the analysis* and *Fix applied*, which open the incident in the UI (after login) at that box. True
-in-Teams buttons need a Teams bot, which is not part of this release.
+**Teams with a Workflows webhook** (`kind: teams`) cannot send clicks back. With `interactive: true` the card
+gets two more links, *Rate the analysis* and *Fix applied*, which open the incident in the UI (after login) at
+that box. For buttons that work inside Teams, use the bot below.
+
+### Teams bot
+
+`kind: teams_bot` posts the same card into a channel through an Azure Bot, with real buttons: *Root cause correct /
+Partly / Wrong* and *Fix applied*. Clicks come back to `POST /teams/messages`.
+
+```yaml
+- name: teams-bot
+  kind: teams_bot
+  channel: "19:4f1c...@thread.tacv2"          # the Teams channel id
+  token_env: AIOPS_TEAMS_BOT_SECRET            # the bot's client secret
+  bot:
+    app_id: 00000000-0000-0000-0000-000000000000   # Microsoft App ID
+    tenant_id: 11111111-1111-1111-1111-111111111111 # your Entra tenant
+  events: [incident.opened, incident.resolved, action.awaiting_approval, verification.failed]
+```
+
+Setup, once:
+
+1. In Azure, create an **Azure Bot** (type *Single Tenant*). Its *Configuration* page shows the Microsoft App
+   ID; *Manage Password* opens the app registration, where you create a client secret. Put the secret in the
+   chart's `secrets` as `AIOPS_TEAMS_BOT_SECRET`.
+2. Set the bot's **Messaging endpoint** to `https://<your copilot URL>/teams/messages`. The copilot must be
+   reachable from Microsoft at that URL (through your ingress or a reverse proxy).
+3. Under **Channels**, add **Microsoft Teams**.
+4. In the Teams **Developer Portal**, create an app, add the bot (App ID from step 1, scope *Team*), and install
+   it in the team that owns the channel (or have your Teams admin publish it).
+5. In Teams, use *Get link to channel* on the channel. The link holds the channel id (`19:...@thread.tacv2`,
+   URL-encoded); put it in `channel`.
+
+Every request to `/teams/messages` must carry a token signed by the Bot Framework. The copilot checks it
+against the Bot Framework's published keys, with issuer `https://api.botframework.com`, the bot's App ID as the
+audience, a `serviceUrl` that matches the activity, and your tenant id. Anything else gets 401 or 403. A click is
+stored like one from the UI, with the author `teams:<name>`. The clicker gets a reply in the thread.
+**Approving actions stays in the UI.** The image ships PyJWT for the token check (`pip install
+'aiops-copilot[teams]'` for `make run`).
 
 ## No loops
 

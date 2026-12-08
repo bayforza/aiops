@@ -338,7 +338,7 @@ class NotifyConfig(BaseModel):
 
 # --- Notification channels (docs/notifications.md, docs/adr/0007-integrations.md) ---
 
-NOTIFY_KINDS = ("slack", "teams", "email", "grafana_irm", "pagerduty", "opsgenie", "webhook")
+NOTIFY_KINDS = ("slack", "teams", "teams_bot", "email", "grafana_irm", "pagerduty", "opsgenie", "webhook")
 NOTIFY_EVENTS = (
     "incident.opened", "incident.resolved",
     "action.awaiting_approval", "action.succeeded", "action.failed",
@@ -359,6 +359,16 @@ class SmtpConfig(BaseModel):
     password_env: str | None = None
     from_: str = Field("aiops-copilot@localhost", alias="from")
     to: list[str] = Field(default_factory=list)
+
+
+class TeamsBotConfig(BaseModel):
+    """teams_bot: an Azure Bot registration (docs/notifications.md#teams-bot). The client secret goes in the
+    channel's token_env, the Teams channel id ("19:...@thread.tacv2") in its channel field."""
+
+    app_id: str | None = None  # the bot's Microsoft App ID
+    tenant_id: str | None = None  # your Entra tenant; clicks from other tenants are refused
+    # Where Teams accepts bot messages; the bot also learns it from each incoming click.
+    service_url: str = "https://smba.trafficmanager.net/teams/"
 
 
 class NotificationConfig(BaseModel):
@@ -391,6 +401,7 @@ class NotificationConfig(BaseModel):
     # the rating or the "fix applied" box (a Workflows webhook cannot take button clicks back).
     interactive: bool = False
     signing_secret_env: str | None = None
+    bot: TeamsBotConfig = Field(default_factory=TeamsBotConfig)  # teams_bot
 
     @field_validator("name")
     @classmethod
@@ -420,6 +431,10 @@ class NotificationConfig(BaseModel):
     def _interactive(self) -> NotificationConfig:
         if self.interactive and self.kind == "slack" and not self.signing_secret_env:
             raise ValueError(f"notification {self.name}: interactive slack buttons need signing_secret_env")
+        if self.kind == "teams_bot" and not (self.bot.app_id and self.bot.tenant_id and self.token_env
+                                             and self.channel):
+            raise ValueError(f"notification {self.name}: teams_bot needs bot.app_id, bot.tenant_id, token_env "
+                             "(the client secret) and channel (the Teams channel id)")
         return self
 
 
