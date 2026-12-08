@@ -283,12 +283,24 @@ class ContextConfig(BaseModel):
 
 
 # Third-party engines that exist today (docs/adr/0001-hybrid-engines.md). The roadmap adds to these.
-SIGNAL_PROVIDERS = {"rules"}  # next: "k8sgpt"
+SIGNAL_PROVIDERS = {"rules", "k8sgpt"}
 INVESTIGATORS: set[str] = {"holmesgpt"}
+
+
+class K8sGPTConfig(BaseModel):
+    """`k8sgpt analyze --output json` as a signal provider (providers/k8sgpt.py). Never runs with --explain."""
+    binary: str = "k8sgpt"
+    # k8sgpt analyzers to run; empty = k8sgpt's defaults.
+    filters: list[str] = Field(default_factory=lambda: ["Pod", "Deployment", "ReplicaSet", "Service",
+                                                        "PersistentVolumeClaim", "Node", "Ingress"])
+    timeout_s: float = 25.0  # the pipeline stops any provider after 30 s
+    # Texts that match none of our signal kinds are passed to the model as one k8sgpt_finding (at most this many).
+    max_unmapped: int = 5
 
 
 class SignalsConfig(BaseModel):
     providers: list[str] = Field(default_factory=lambda: ["rules"])
+    k8sgpt: K8sGPTConfig = Field(default_factory=K8sGPTConfig)
 
     @field_validator("providers")
     @classmethod

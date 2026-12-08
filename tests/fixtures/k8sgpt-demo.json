@@ -1,0 +1,44 @@
+{
+  "provider": "",
+  "errors": null,
+  "status": "ProblemDetected",
+  "problems": 4,
+  "results": [
+    {
+      "kind": "Pod",
+      "name": "demo/payment-gateway-7b9d6c5f4d-m3n8t",
+      "error": [
+        {"Text": "back-off 5m0s restarting failed container=app pod=payment-gateway-7b9d6c5f4d-m3n8t_demo(1c2d)", "KubernetesDoc": "", "Sensitive": []}
+      ],
+      "details": "",
+      "parentObject": "Deployment/payment-gateway"
+    },
+    {
+      "kind": "Service",
+      "name": "demo/payment-gateway",
+      "error": [
+        {"Text": "Service has not ready endpoints, pods: [Pod/payment-gateway-7b9d6c5f4d-m3n8t], expected 1", "KubernetesDoc": "", "Sensitive": []}
+      ],
+      "details": "",
+      "parentObject": ""
+    },
+    {
+      "kind": "Pod",
+      "name": "demo/inventory-svc-58c6f9d7b8-p4r2s",
+      "error": [
+        {"Text": "Back-off pulling image \"nginx:1.27-alpne\"", "KubernetesDoc": "", "Sensitive": []}
+      ],
+      "details": "",
+      "parentObject": "Deployment/inventory-svc"
+    },
+    {
+      "kind": "Node",
+      "name": "aiops-worker",
+      "error": [
+        {"Text": "aiops-worker has condition of type DiskPressure, reason KubeletHasDiskPressure: kubelet has disk pressure", "KubernetesDoc": "", "Sensitive": []}
+      ],
+      "details": "",
+      "parentObject": ""
+    }
+  ]
+}

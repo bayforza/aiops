@@ -123,7 +123,12 @@ def build_cloud_client(cloud: CloudConfig, llm: LLMConfig):
 
 
 def build_signal_providers(s: Settings) -> list[SignalProvider]:
-    registry = {"rules": lambda: RuleSignalProvider(s.context.window_minutes)}
+    def k8sgpt() -> SignalProvider:
+        from .providers.k8sgpt import K8sGPTSignalProvider  # noqa: PLC0415
+
+        return K8sGPTSignalProvider(s.signals.k8sgpt, s.kubernetes)
+
+    registry = {"rules": lambda: RuleSignalProvider(s.context.window_minutes), "k8sgpt": k8sgpt}
     return [registry[name]() for name in s.signals.providers]
 
 
