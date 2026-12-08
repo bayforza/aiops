@@ -123,7 +123,7 @@ async function viewDashboard() {
       <div class="card" style="grid-column:1/-1"><h2>Integrations</h2>
         <div class="health">
           ${health("#/inputs", ins.length, "inputs", errs(ins), `${ins.reduce((n, x) => n + (x.received || 0), 0)} alerts received`, `${errs(ins)} with errors`)}
-          ${health("#/collectors", cols.length, "collectors", cols.some((c) => c.errors), "no recent errors", `${cols.filter((c) => c.errors).length} with recent errors`)}
+          ${health("#/collectors", cols.length, "collectors", cols.some((c) => c.failing), "all working", `${cols.filter((c) => c.failing).length} failing`)}
           ${health("#/actions", acts.actions.length, "actions", acts.actions.some((a) => a.runs && a.runs.failed), `autonomy level ${acts.policy.autonomy_level}`, "a recent run failed")}
           ${health("#/notifications", chans.length, "channels", chans.some((c) => c.last_error), `${chans.reduce((n, x) => n + (x.sent || 0), 0)} sent`, `${errs(chans)} with errors`)}
         </div>
@@ -526,7 +526,7 @@ async function viewCollectors() {
   const rows = await api("/api/collectors");
   const ext = rows.filter((c) => !c.builtin), bi = rows.filter((c) => c.builtin);
   const card = (c) => `<div class="card icard">
-      <h2>${stateDot(c.errors && c.errors === c.incidents, c.errors)}${esc(c.name)} ${c.builtin ? "" : `<span class="chip">${esc(c.kind)}</span>`}</h2>
+      <h2>${stateDot(c.failing)}${esc(c.name)} ${c.builtin ? "" : `<span class="chip">${esc(c.kind)}</span>`}</h2>
       <dl class="kv">
         <dt>Reads</dt><dd>${esc(c.data || "–")}</dd>
         <dt>Where</dt><dd class="mono">${esc(c.url || "–")}</dd>
@@ -534,8 +534,9 @@ async function viewCollectors() {
         ${Object.keys(c.params || {}).length ? `<dt>Parameters</dt><dd>${kvChips(c.params)}</dd>` : ""}
         ${c.lookback_minutes ? `<dt>Look back</dt><dd>${c.lookback_minutes} min · timeout ${c.timeout_s} s</dd>` : ""}
         ${c.credentials.length ? `<dt>Credentials</dt><dd>${creds(c.credentials)}</dd>` : ""}
-        <dt>Recent incidents</dt><dd>${c.errors ? `<span class="warn-t">error in ${c.errors} of ${c.incidents}</span>` : `${c.incidents ? `no errors in the last ${c.incidents}` : "not used yet"}`}</dd>
-        ${c.last_error ? `<dt>Last error</dt><dd class="bad-t">${short(c.last_error)} <span class="muted">${when(c.last_error_at)}</span></dd>` : ""}
+        <dt>State</dt><dd>${!c.incidents ? "not used yet" : c.failing ? '<span class="bad-t">failed on the latest incident</span>' : '<span class="ok-t">worked on the latest incident</span>'}</dd>
+        ${c.last_error ? (c.failing ? `<dt>Error</dt><dd class="bad-t">${short(c.last_error)} <span class="muted">${when(c.last_error_at)}</span></dd>`
+          : `<dt>Earlier</dt><dd><details><summary class="muted">failed in ${c.errors} of the last ${c.incidents} incidents, last ${when(c.last_error_at)}</summary><span class="muted">${short(c.last_error)}</span></details></dd>`) : ""}
       </dl>
       <div class="values" style="margin-top:8px">${esc(c.values)}</div></div>`;
   $app.innerHTML = `

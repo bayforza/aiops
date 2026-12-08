@@ -21,6 +21,7 @@ from .collectors import (
     TracingCollector,
     VMwareCollector,
 )
+from .collectors.changes import is_git_checkout
 from .config import CloudConfig, LLMConfig, Settings
 from .httpclient import build_client
 from .knowledge import KnowledgeBase
@@ -62,7 +63,10 @@ def build_pipeline(s: Settings, store=None) -> Pipeline:
         collectors.append(NutanixCollector(s.nutanix))
     if s.database.enabled and s.database.targets:
         collectors.append(DatabaseCollector(s.database))
-    collectors.append(GitChangesCollector(s.gitops.repo_path, s.gitops.manifests_dir))
+    if is_git_checkout(s.gitops.repo_path):
+        collectors.append(GitChangesCollector(s.gitops.repo_path, s.gitops.manifests_dir))
+    else:
+        log.info("git collector off: %s is not a git checkout", s.gitops.repo_path)
     if s.git.repos:
         collectors.append(RemoteGitCollector(s.git.repos))
     collectors.extend(ExternalCollector(c, s.kubernetes) for c in s.collectors if c.enabled)

@@ -41,7 +41,7 @@ def test_collectors_view_hides_secrets_and_counts_errors(monkeypatch):
     assert loki["builtin"] and loki["values"] == "config.loki"
     assert argo["url"] == "https://argo.example"  # no path or query string
     assert argo["credentials"] == [{"env": "T_ARGO_UNSET", "set": False}]
-    assert argo["errors"] == 1 and argo["last_error"].startswith("argocd:")
+    assert argo["errors"] == 1 and argo["last_error"].startswith("argocd:") and argo["failing"]
     assert argo["namespaces"] == ["shop"]
 
 
@@ -88,3 +88,41 @@ def test_endpoints():
         assert c.get("/api/collectors").json()[0]["name"] == "argocd"
         assert c.get("/api/actions").json()["actions"][0]["name"] == "argocd-sync"
         assert c.get("/api/inputs").status_code == 200
+
+
+def test_git_collector_skips_a_path_without_a_checkout(tmp_path):
+    import asyncio
+    from datetime import UTC, datetime
+
+    from aiops_copilot.collectors.base import Window
+    from aiops_copilot.collectors.changes import GitChangesCollector
+    from aiops_copilot.models import IncidentContext
+
+    ctx = IncidentContext()
+    now = datetime.now(UTC)
+    asyncio.run(GitChangesCollector(str(tmp_path), "apps").collect(
+        Alert(labels={"alertname": "X"}), Target(), Window(start=now, end=now), ctx))
+    assert ctx.errors == []
+
+
+def test_window_never_starts_after_now():
+    import asyncio
+    from datetime import UTC, datetime, timedelta
+
+    from aiops_copilot.pipeline import Pipeline
+    from aiops_copilot.runbooks import RunbookStore
+
+    seen = []
+
+    class Rec:
+        name = "rec"
+
+        async def collect(self, alert, target, window, ctx):
+            seen.append(window)
+
+    s = Settings()
+    s.audit_path = ""
+    future = datetime.now(UTC) + timedelta(hours=1)
+    alert = Alert(labels={"alertname": "X", "namespace": "demo"}, startsAt=future)
+    asyncio.run(Pipeline(s, [Rec()], RunbookStore([])).run(alert))
+    assert seen and seen[0].start < seen[0].end

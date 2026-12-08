@@ -107,8 +107,10 @@ def collectors_view(s: Settings, collectors: list[Any], incidents: list[Incident
                 "values": f"config.{section}", "params": {}, "namespaces": [], "workloads": [],
                 "credentials": _credentials(None, auth if isinstance(auth, HttpAuth) else None),
             }
+        # Healthy now = the newest incident had no error from it; older errors stay visible as history.
+        newest_failed = bool(incidents) and bool(_errors(name, incidents[:1])[0])
         row.update({"incidents": len(incidents), "errors": n_err, "last_error": last_error,
-                    "last_error_at": last_error_at})
+                    "last_error_at": last_error_at, "failing": newest_failed})
         out.append(row)
     return out
 
