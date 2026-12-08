@@ -4,12 +4,18 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
+import hmac
+import json
 import logging
+import os
 import time
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import parse_qs
 
+import httpx
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
@@ -21,6 +27,10 @@ from .correlate import Correlator
 from .inputs import InputError, InputHub
 from .models import ActionRecord, Alert, Incident, utcnow
 from .notify import step_record
+from .notify.channels import SLACK_ACTIONS
+from .notify.teamsbot import BotAuthError, BotTokenVerifier
+from .notify.teamsbot import click as teams_click
+from .notify.teamsbot import tenant as teams_tenant
 from .pipeline import Pipeline
 from .stats import compute
 from .store import Store
@@ -81,7 +91,8 @@ def summary(inc: Incident, vote: dict[str, Any] | None) -> dict[str, Any]:
 
 def create_app(pipeline: Pipeline, dedupe_seconds: int = 900, max_concurrent: int = 1,
                store: Store | None = None, poller: Any = None, correlator: Correlator | None = None,
-               verifier: Any = None, auth: Authenticator | None = None, inputs: InputHub | None = None) -> FastAPI:
+               verifier: Any = None, auth: Authenticator | None = None, inputs: InputHub | None = None,
+               bot_verifier: BotTokenVerifier | None = None) -> FastAPI:
     """inputs: the alert sources (webhook adapters and pollers); default: built from the settings.
     poller: an extra poller object with poll_once() (kept for older callers and tests).
     correlator: alert grouping (defaults to one built from the settings). verifier: post-action
@@ -119,8 +130,9 @@ def create_app(pipeline: Pipeline, dedupe_seconds: int = 900, max_concurrent: in
         path = request.url.path
         if auth is None or path.startswith(_OPEN_PATHS):
             return await call_next(request)
-        if path.startswith("/webhook/"):
-            return await call_next(request)  # each input checks its own token (or auth.webhook_token_env)
+        if path.startswith("/webhook/") or path in ("/slack/interactions", "/teams/messages"):
+            # Each input checks its own token (or auth.webhook_token_env); Slack and Teams clicks are signed.
+            return await call_next(request)
         user = auth.read(request.cookies.get(COOKIE))
         if user is None:
             if path.startswith("/ui") or path == "/":
@@ -134,6 +146,7 @@ def create_app(pipeline: Pipeline, dedupe_seconds: int = 900, max_concurrent: in
     def current_user(request: Request) -> User | None:
         return getattr(request.state, "user", None)
     recent: dict[str, float] = {}
+    bot_verifier = bot_verifier or BotTokenVerifier()
     knowledge = pipeline.knowledge
     # One analysis at a time by default: a CPU-hosted model serves requests sequentially anyway.
     sem = asyncio.Semaphore(max_concurrent)
@@ -428,6 +441,125 @@ def create_app(pipeline: Pipeline, dedupe_seconds: int = 900, max_concurrent: in
             "group": (lambda g: g.to_dict() if g else None)(store.group_for_incident(incident_id)),
         }
 
+    async def record_feedback(inc: Incident, root_cause: str | None, fix: str | None, comment: str | None,
+                              author: str | None, via: str = "ui") -> dict[str, Any]:
+        fb = store.add_feedback(inc.id, root_cause, fix, comment, author)
+        audit("feedback", inc.id, root_cause=root_cause, fix=fix, author=author, via=via,
+              answered_by=inc.analysis.answered_by.get("name"))
+        if knowledge is not None and root_cause in ("correct", "wrong"):
+            await knowledge.learn(inc, "confirmed" if root_cause == "correct" else "rejected")
+        return fb
+
+    def slack_secrets() -> list[str]:
+        return [v for c in pipeline.s.effective_notifications()
+                if c.enabled and c.kind == "slack" and c.interactive and c.signing_secret_env
+                and (v := os.environ.get(c.signing_secret_env))]
+
+    def slack_signed(raw: bytes, ts: str, sig: str) -> bool:
+        """Slack request signing (v0): HMAC-SHA256 of "v0:<timestamp>:<body>"; at most 5 minutes old."""
+        try:
+            if abs(time.time() - int(ts)) > 300:
+                return False
+        except ValueError:
+            return False
+        base = b"v0:" + ts.encode() + b":" + raw
+        return any(hmac.compare_digest("v0=" + hmac.new(k.encode(), base, hashlib.sha256).hexdigest(), sig)
+                   for k in slack_secrets())
+
+    @app.post("/slack/interactions")
+    async def slack_interactions(request: Request) -> dict[str, Any]:
+        """Button clicks from Slack messages (docs/notifications.md#buttons): rate the root cause, mark the fix
+        applied. Approving actions stays in the UI, behind login and the approver role."""
+        raw = await request.body()
+        if not slack_signed(raw, request.headers.get("x-slack-request-timestamp", ""),
+                            request.headers.get("x-slack-signature", "")):
+            raise HTTPException(401, "bad or missing Slack signature")
+        try:
+            payload = json.loads(parse_qs(raw.decode("utf-8"))["payload"][0])
+        except (KeyError, ValueError) as exc:
+            raise HTTPException(400, "no Slack payload") from exc
+        u = payload.get("user") or {}
+        who = f"slack:{u.get('username') or u.get('name') or u.get('id') or 'unknown'}"
+        replies = []
+        for act in payload.get("actions") or []:
+            what = SLACK_ACTIONS.get(act.get("action_id", ""))
+            if what is not None and (r := await chat_action(what[0], what[1], str(act.get("value") or ""),
+                                                            who, "slack")):
+                replies.append(r)
+        url = payload.get("response_url")
+        if replies and isinstance(url, str) and url.startswith("https://hooks.slack.com/"):
+            task = asyncio.create_task(_slack_reply(url, " ".join(replies)))
+            tasks.add(task)
+            task.add_done_callback(tasks.discard)
+        return {"ok": True, "done": replies}
+
+    async def chat_action(kind: str, vote: str | None, incident_id: str, who: str, via: str) -> str | None:
+        """A button click from a chat tool: rate the root cause, or mark the fix applied. Returns the reply."""
+        inc = store.get_incident(incident_id)
+        if inc is None:
+            return None
+        if kind == "rate":
+            await record_feedback(inc, vote, None, None, who, via=via)
+            return f"Thanks, root cause of {inc.id} rated {vote}."
+        if verifier is None or not pipeline.s.verification.enabled:
+            return "Verification is disabled; nothing to start."
+        if inc.verification is not None:
+            return f"{inc.id}: the fix was already marked applied ({inc.verification.get('status')})."
+        verifier.start(inc, by=who, source=via, note=f"marked applied in {via.title()}")
+        return f"Watching {inc.id} for {pipeline.s.verification.window_hours} h to see if the fix holds."
+
+    def teams_bots() -> dict[str, Any]:
+        """app id -> TeamsBotChannel."""
+        chans = pipeline.notifier.channels if pipeline.notifier is not None else []
+        return {ch.cfg.bot.app_id: ch for ch in chans if ch.cfg.kind == "teams_bot" and ch.cfg.bot.app_id}
+
+    @app.post("/teams/messages")
+    async def teams_messages(request: Request) -> dict[str, Any]:
+        """Bot Framework activities for the teams_bot channel (docs/notifications.md#teams-bot): Action.Submit
+        clicks on our cards. Approving actions stays in the UI."""
+        bots = teams_bots()
+        if not bots:
+            raise HTTPException(404, "no teams_bot channel is configured")
+        try:
+            activity = await request.json()
+        except ValueError as exc:
+            raise HTTPException(400, "no activity") from exc
+        service_url = str(activity.get("serviceUrl") or "")
+        try:
+            claims = await bot_verifier.averify(request.headers.get("authorization", ""), list(bots), service_url)
+        except BotAuthError as exc:
+            raise HTTPException(401, str(exc)) from exc
+        bot = bots[claims["aud"]]
+        if teams_tenant(activity) != bot.cfg.bot.tenant_id:
+            raise HTTPException(403, "activity from another tenant")
+        what = teams_click(activity)
+        if what is None:
+            return {}  # installs, mentions, plain messages: nothing to do
+        frm = activity.get("from") or {}
+        who = f"teams:{frm.get('name') or frm.get('aadObjectId') or frm.get('id') or 'unknown'}"
+        reply = await chat_action(what[0], what[1], what[2], who, "teams")
+        if reply and service_url.startswith("https://"):
+            conv = (activity.get("conversation") or {}).get("id", "")
+            url = f"{service_url.rstrip('/')}/v3/conversations/{conv}/activities/{activity.get('id', '')}"
+            task = asyncio.create_task(_teams_reply(bot, url, reply))
+            tasks.add(task)
+            task.add_done_callback(tasks.discard)
+        return {"done": reply}
+
+    async def _teams_reply(bot: Any, url: str, text: str) -> None:
+        try:
+            await bot.client.post(url, json={"type": "message", "text": text},
+                                  headers={"Authorization": f"Bearer {await bot.token()}"})
+        except Exception:  # noqa: BLE001 - the click was recorded; the reply is a courtesy
+            log.warning("teams reply failed", exc_info=True)
+
+    async def _slack_reply(url: str, text: str) -> None:
+        try:
+            async with httpx.AsyncClient(timeout=10) as client:
+                await client.post(url, json={"response_type": "ephemeral", "replace_original": False, "text": text})
+        except Exception:  # noqa: BLE001 - the click was recorded; the reply is a courtesy
+            log.warning("slack reply failed", exc_info=True)
+
     @app.post("/api/incidents/{incident_id}/feedback", status_code=201)
     async def api_feedback(incident_id: str, body: FeedbackIn, request: Request) -> dict[str, Any]:
         inc = get_or_404(incident_id)
@@ -435,12 +567,7 @@ def create_app(pipeline: Pipeline, dedupe_seconds: int = 900, max_concurrent: in
             raise HTTPException(422, "give a root cause vote, a fix vote or a comment")
         user = current_user(request)
         author = user.username if user else body.author
-        fb = store.add_feedback(inc.id, body.root_cause, body.fix, body.comment, author)
-        audit("feedback", inc.id, root_cause=body.root_cause, fix=body.fix, author=author,
-              answered_by=inc.analysis.answered_by.get("name"))
-        if knowledge is not None and body.root_cause in ("correct", "wrong"):
-            await knowledge.learn(inc, "confirmed" if body.root_cause == "correct" else "rejected")
-        return fb
+        return await record_feedback(inc, body.root_cause, body.fix, body.comment, author)
 
     @app.post("/api/incidents/{incident_id}/applied")
     async def api_applied(incident_id: str, body: AppliedIn, request: Request) -> dict[str, Any]:

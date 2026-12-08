@@ -283,7 +283,7 @@ The model writes `root_cause` in the language set by `llm.language` (default `en
 | 3 | Feedback and knowledge base: incident UI, correct/partial/wrong rating, accuracy and latency per model, several local models, Claude as cloud option | Done |
 | 3b | PostgreSQL + pgvector, RAG over verified incidents, answers from memory, 24 h fix verification, alert grouping, LoRA scripts | This release |
 | 3d | Helm chart (copilot + Ollama + pgvector), login with LDAP / Active Directory, VMware, Nutanix, databases, network, Elasticsearch/OpenSearch/Graylog, Tempo/Jaeger, GitHub/GitLab, HolmesGPT adapter | This release |
-| 3e | Interactive Slack/Teams buttons (rate, mark fix applied) | Next |
+| 3e | Buttons in Slack and in Teams through a bot (rate, mark fix applied; signed callbacks), links in Teams webhook cards | This release |
 | 3f | Integrations: alert inputs from 15 tools, notification channels (Slack, Teams, e-mail, Grafana IRM, PagerDuty, Opsgenie, webhook), approved actions (Argo CD, Flux, AWX, GitHub/GitLab/Jenkins/Azure DevOps pipelines), collectors for Argo CD, Flux, CI, Splunk, Datadog, Dynatrace; Academy lessons for each | This release |
 | 3g | Simpler UI: left menu, one-screen overview, Reports page, integration pages (inputs, collectors, actions, notifications), Turkish UI; Academy without scenarios | This release |
 | 4 | Remediation: Terraform plan + approval, Jira/ServiceNow tickets (Argo CD sync, AWX and verification after actions shipped in 3f) | Planned |

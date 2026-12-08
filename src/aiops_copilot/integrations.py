@@ -190,7 +190,8 @@ def channels_view(s: Settings, summary: list[dict[str, Any]]) -> list[dict[str, 
             "filters": {k: v for k, v in {"severities": c.severities, "namespaces": c.namespaces,
                                           "sources": c.sources, "categories": c.categories}.items() if v}
             | ({"min_confidence": c.min_confidence} if c.min_confidence else {}),
-            "credentials": _credentials(c.token_env, c.auth, c.url_env,
+            "interactive": c.interactive,
+            "credentials": _credentials(c.token_env, c.auth, c.url_env, c.signing_secret_env,
                                         c.smtp.password_env if c.kind == "email" else None),
         })
     return out

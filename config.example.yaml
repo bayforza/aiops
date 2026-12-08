@@ -128,8 +128,11 @@ notify:
 # incidents its filters match. Secrets are named by *_env.
 notifications: []
 #  - {name: ops-slack, kind: slack, url_env: AIOPS_SLACK_WEBHOOK_URL}
-#  - {name: ops-slack-bot, kind: slack, token_env: AIOPS_SLACK_BOT_TOKEN, channel: "#ops-alerts"}
+#  - {name: ops-slack-bot, kind: slack, token_env: AIOPS_SLACK_BOT_TOKEN, channel: "#ops-alerts",
+#     interactive: true, signing_secret_env: AIOPS_SLACK_SIGNING_SECRET}   # buttons: docs/notifications.md#buttons
 #  - {name: sre-teams, kind: teams, url_env: AIOPS_TEAMS_WORKFLOW_URL, severities: [critical, warning]}
+#  - {name: teams-bot, kind: teams_bot, channel: "19:...@thread.tacv2", token_env: AIOPS_TEAMS_BOT_SECRET,
+#     bot: {app_id: <Microsoft App ID>, tenant_id: <Entra tenant id>}}   # buttons in Teams: docs/notifications.md#teams-bot
 #  - {name: irm, kind: grafana_irm, url_env: AIOPS_IRM_WEBHOOK_URL}
 #  - {name: pagerduty, kind: pagerduty, token_env: AIOPS_PD_ROUTING_KEY, severities: [critical]}
 #  - {name: opsgenie, kind: opsgenie, token_env: AIOPS_OPSGENIE_KEY, url: https://api.eu.opsgenie.com}
