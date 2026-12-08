@@ -72,7 +72,7 @@ helm upgrade --install aiops-copilot charts/aiops-copilot -n aiops --create-name
 
 The chart brings the copilot (read-only ClusterRole, NetworkPolicy, non-root), Ollama with the model pulled
 for you (GPU optional), and optionally PostgreSQL with pgvector. Login with local users or LDAP / Active
-Directory groups. Guide: [docs/helm.md](docs/helm.md). HolmesGPT next to it: [docs/holmesgpt.md](docs/holmesgpt.md).
+Directory groups. Guide: [docs/helm.md](docs/helm.md). HolmesGPT next to it: [docs/holmesgpt.md](docs/holmesgpt.md). k8sgpt's analyzers as extra signals: [docs/k8sgpt.md](docs/k8sgpt.md).
 All sources and their least-privilege accounts: [docs/sources.md](docs/sources.md). Alert inputs (Alertmanager,
 Grafana, PagerDuty, Opsgenie, Datadog, Dynatrace, Splunk, Zabbix, Elastic, OpenSearch, Azure, AWS, GCP, e-mail,
 generic JSON): [docs/inputs.md](docs/inputs.md). Notifications (Slack, Teams, e-mail, Grafana IRM, PagerDuty,
@@ -237,7 +237,7 @@ The model writes `root_cause` in the language set by `llm.language` (default `en
 | `charts/aiops-copilot/` | Helm chart; `examples/` for the lab, production and HolmesGPT |
 | `scripts/train/` | LoRA training (mlx-lm, Unsloth) and the eval gate |
 | `src/aiops_copilot/preprocess/` | Drain3 log summary, rule-based signals, context budget |
-| `src/aiops_copilot/providers/` | Pluggable engines: signal providers (rules, next k8sgpt) and deep investigators (next HolmesGPT) |
+| `src/aiops_copilot/providers/` | Pluggable engines: signal providers (rules, k8sgpt) and deep investigators (next HolmesGPT) |
 | `src/aiops_copilot/llm.py` | Model clients, prompt and answer JSON schema |
 | `src/aiops_copilot/pipeline.py` | Flow, model + rule merge, policy gate |
 | `src/aiops_copilot/confidence.py` | Evidence-based confidence score |

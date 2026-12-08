@@ -16,6 +16,9 @@ rules:
   - apiGroups: [batch]
     resources: [jobs, cronjobs]
     verbs: [get, list, watch]
+  - apiGroups: [networking.k8s.io]   # k8sgpt's Ingress analyzer
+    resources: [ingresses]
+    verbs: [get, list, watch]
   - apiGroups: [events.k8s.io]
     resources: [events]
     verbs: [get, list, watch]

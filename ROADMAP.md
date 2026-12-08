@@ -48,7 +48,7 @@ We do not write new collectors or our own agent for what these already cover.
 | Phase | Scope | Learning | Output |
 |---|---|---|---|
 | **E1** | **Engine core** (this release) | LLM basics, structured output, eval | `SignalProvider` and `Investigator` interfaces, escalation rule with data residency check, JSON schema output, contribution/harm eval, ADR |
-| E2 | k8sgpt signal provider | k8sgpt analyzers, MCP | `k8sgpt analyze -o json` → `Signal`; fixtures with recorded k8sgpt output; rules vs rules+k8sgpt eval |
+| E2 | k8sgpt signal provider (provider done, docs/k8sgpt.md) | k8sgpt analyzers, MCP | `k8sgpt analyze -o json` → `Signal`; fixtures with recorded k8sgpt output; rules vs rules+k8sgpt eval |
 | E3 | HolmesGPT escalation (adapter done, docs/holmesgpt.md) | Agent loops, tool use, LiteLLM | HolmesGPT HTTP adapter, read-only RBAC, answer mapped to our schema, three-engine comparison table |
 | E4 | Security and observability | OWASP LLM Top 10, OTel GenAI | Prompt injection fixtures, log text marked as data, Langfuse/OTel traces per engine |
 | E5 | Packaging (Helm chart with Ollama and pgvector done, ADR 0006) | vLLM, llama.cpp, quantization, GPU on K8s | One Helm chart (copilot + k8sgpt + HolmesGPT + llama.cpp/vLLM), offline images, model × hardware benchmark |
@@ -71,10 +71,13 @@ We do not write new collectors or our own agent for what these already cover.
 
 ### E2: k8sgpt signal provider
 
-- `providers/k8sgpt.py`: `k8sgpt analyze --namespace <ns> --filter Pod,Deployment,... -o json`, no `--explain`
-- `results[].error[].Text` → `Signal(source="k8sgpt")`; known texts map to our signal kinds, the rest become
-  `k8sgpt_finding` context for the model
-- Recorded k8sgpt output in fixtures; eval rules vs rules+k8sgpt
+- [x] `providers/k8sgpt.py`: `k8sgpt analyze --namespace <ns> --filter Pod,Deployment,... -o json`, no `--explain`
+      (docs/k8sgpt.md)
+- [x] `results[].error[].Text` → `Signal(source="k8sgpt")`; known texts map to our signal kinds, the rest become
+      one `k8sgpt_finding` signal for the model; only results about the alert's workload, pod or node
+- [x] Recorded k8sgpt output in `tests/fixtures/k8sgpt-demo.json`; optional binary in the image
+      (`--build-arg K8SGPT_VERSION`)
+- [ ] Eval on the lab scenarios: rules vs rules+k8sgpt, then decide the default
 - Later: the same over `k8sgpt serve --mcp`
 
 ### E3: HolmesGPT escalation

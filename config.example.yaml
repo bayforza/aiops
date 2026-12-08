@@ -146,7 +146,12 @@ notifications: []
 
 # Pluggable engines (docs/adr/0001-hybrid-engines.md, ROADMAP.md).
 signals:
-  providers: [rules]       # next: k8sgpt (E2)
+  providers: [rules]       # add k8sgpt to also use its analyzers (needs the k8sgpt binary, docs/k8sgpt.md)
+  k8sgpt:
+    binary: k8sgpt
+    filters: [Pod, Deployment, ReplicaSet, Service, PersistentVolumeClaim, Node, Ingress]
+    timeout_s: 25
+    max_unmapped: 5
 investigation:
   escalation: null         # holmesgpt (docs/holmesgpt.md); only when still uncertain and no strong rule decided
   escalate_below: 0.6      # on min(confidence, evidence score)
