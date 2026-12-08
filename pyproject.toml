@@ -30,8 +30,10 @@ ldap = ["ldap3>=2.9"]
 pgvector = ["psycopg[binary]>=3.1"]
 # Database inspection (database.targets): PostgreSQL and MySQL/MariaDB.
 databases = ["psycopg[binary]>=3.1", "PyMySQL>=1.1"]
+# Teams bot (notification kind teams_bot): checks the Bot Framework's signed tokens.
+teams = ["pyjwt[crypto]>=2.8"]
 # Everything the container image ships with.
-all = ["anthropic>=2.0", "ldap3>=2.9", "psycopg[binary]>=3.1", "PyMySQL>=1.1"]
+all = ["anthropic>=2.0", "ldap3>=2.9", "psycopg[binary]>=3.1", "PyMySQL>=1.1", "pyjwt[crypto]>=2.8"]
 
 [project.scripts]
 aiops-copilot = "aiops_copilot.cli:main"
