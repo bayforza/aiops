@@ -10,6 +10,13 @@
 config:
   policy:
     autonomy_level: 2
+  # The same Argo CD account reads the application's history and state for the analysis.
+  collectors:
+    - name: argocd
+      kind: argocd
+      url: http://argocd-server.argocd.svc
+      token_env: AIOPS_ARGOCD_TOKEN
+      params: {application: "{{ target.workload }}"}
   actions:
     - name: argocd-sync
       kind: argocd_sync

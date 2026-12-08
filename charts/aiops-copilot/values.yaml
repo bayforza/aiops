@@ -76,6 +76,27 @@ config:
   kubernetes:
     enabled: true
     in_cluster: true
+  # More read-only sources (docs/collectors.md): GitOps history, logs and problems from observability tools,
+  # CI/CD runs. params take {{ target.workload }}, {{ target.namespace }}, {{ labels.<name> }}; a param
+  # that comes out empty skips the source for that incident. Kinds: argocd, flux, splunk, datadog,
+  # dynatrace, github_actions, gitlab_ci, jenkins, azure_devops.
+  collectors: []
+  #  - {name: argocd, kind: argocd, url: https://argocd.example.local, token_env: AIOPS_ARGOCD_RO_TOKEN,
+  #     params: {application: "{{ target.workload }}"}}
+  #  - {name: flux, kind: flux, params: {kind: HelmRelease, name: "{{ target.workload }}", namespace: flux-system}}
+  #  - {name: splunk, kind: splunk, url: https://splunk.example.local:8089, token_env: AIOPS_SPLUNK_TOKEN,
+  #     params: {query: 'index=k8s namespace="{{ target.namespace }}" "{{ target.workload }}"'}}
+  #  - {name: datadog, kind: datadog, url: https://api.datadoghq.eu, token_env: AIOPS_DD_API_KEY,
+  #     app_key_env: AIOPS_DD_APP_KEY}
+  #  - {name: dynatrace, kind: dynatrace, url: https://abc123.live.dynatrace.com, token_env: AIOPS_DT_TOKEN}
+  #  - {name: app-ci, kind: github_actions, token_env: AIOPS_GH_RO_TOKEN,
+  #     params: {repo: "org/{{ target.workload }}", deploy: [deploy]}}
+  #  - {name: gitlab, kind: gitlab_ci, url: https://gitlab.example.local, token_env: AIOPS_GL_RO_TOKEN,
+  #     params: {project: "apps/{{ target.workload }}", deploy: "*"}}
+  #  - {name: jenkins, kind: jenkins, url: https://jenkins.example.local,
+  #     auth: {username: aiops, password_env: AIOPS_JENKINS_RO_TOKEN}, params: {job: "deploy/{{ target.workload }}"}}
+  #  - {name: ado, kind: azure_devops, url: https://dev.azure.com/myorg, token_env: AIOPS_ADO_RO_PAT,
+  #     params: {project: Ops, deploy: ["{{ target.workload }}-cd"]}}
   prometheus:
     url: http://kps-kube-prometheus-stack-prometheus.monitoring.svc:9090
   loki:
@@ -146,6 +167,7 @@ secrets:
   #  AIOPS_LDAP_BIND_PASSWORD: ...
   #  AIOPS_WEBHOOK_TOKEN: ...          # shared token for inputs without their own token_env
   #  AIOPS_PD_SIGNING_SECRET / AIOPS_GRAFANA_TOKEN / AIOPS_DT_TOKEN / AIOPS_IMAP_PASSWORD ...  # inputs
+  #  AIOPS_SPLUNK_TOKEN / AIOPS_DD_API_KEY / AIOPS_DD_APP_KEY / AIOPS_DT_TOKEN ...  # collectors
   #  AIOPS_ARGOCD_TOKEN / AIOPS_AWX_TOKEN / AIOPS_GH_ACTIONS_TOKEN / AIOPS_ADO_PAT ...  # actions
   #  AIOPS_SLACK_WEBHOOK_URL / AIOPS_TEAMS_WORKFLOW_URL / AIOPS_PD_ROUTING_KEY / AIOPS_SMTP_PASSWORD ...  # notifications
   #  AIOPS_CLOUD_API_KEY: ...          # only with cloud.enabled

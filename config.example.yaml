@@ -70,6 +70,28 @@ policy:
   approver_role: operator
   verify_after_actions: true
 
+# More read-only sources (docs/collectors.md): GitOps history, logs and problems from observability tools,
+# CI/CD runs. params take {{ target.workload }}, {{ target.namespace }}, {{ labels.<name> }}; a param
+# that comes out empty skips the source for that incident. Kinds: argocd, flux, splunk, datadog,
+# dynatrace, github_actions, gitlab_ci, jenkins, azure_devops.
+collectors: []
+#  - {name: argocd, kind: argocd, url: https://argocd.example.local, token_env: AIOPS_ARGOCD_RO_TOKEN,
+#     params: {application: "{{ target.workload }}"}}
+#  - {name: flux, kind: flux, params: {kind: HelmRelease, name: "{{ target.workload }}", namespace: flux-system}}
+#  - {name: splunk, kind: splunk, url: https://splunk.example.local:8089, token_env: AIOPS_SPLUNK_TOKEN,
+#     params: {query: 'index=k8s namespace="{{ target.namespace }}" "{{ target.workload }}"'}}
+#  - {name: datadog, kind: datadog, url: https://api.datadoghq.eu, token_env: AIOPS_DD_API_KEY,
+#     app_key_env: AIOPS_DD_APP_KEY}
+#  - {name: dynatrace, kind: dynatrace, url: https://abc123.live.dynatrace.com, token_env: AIOPS_DT_TOKEN}
+#  - {name: app-ci, kind: github_actions, token_env: AIOPS_GH_RO_TOKEN,
+#     params: {repo: "org/{{ target.workload }}", deploy: [deploy]}}
+#  - {name: gitlab, kind: gitlab_ci, url: https://gitlab.example.local, token_env: AIOPS_GL_RO_TOKEN,
+#     params: {project: "apps/{{ target.workload }}", deploy: "*"}}
+#  - {name: jenkins, kind: jenkins, url: https://jenkins.example.local,
+#     auth: {username: aiops, password_env: AIOPS_JENKINS_RO_TOKEN}, params: {job: "deploy/{{ target.workload }}"}}
+#  - {name: ado, kind: azure_devops, url: https://dev.azure.com/myorg, token_env: AIOPS_ADO_RO_PAT,
+#     params: {project: Ops, deploy: ["{{ target.workload }}-cd"]}}
+
 # Actions runbook steps name in remediation.actions (docs/actions.md). Off until autonomy_level >= 2.
 actions: []
 #  - name: argocd-sync

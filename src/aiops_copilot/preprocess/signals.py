@@ -112,6 +112,9 @@ _RULES: list[tuple[Category, set[str], set[str]]] = [
     (Category.INFRASTRUCTURE, {"node_not_ready"}, set()),
     (Category.DISK_FULL, {"disk_full"}, set()),
     (Category.BAD_DEPLOY, {"crash_loop", "recent_rollout"}, set()),
+    # A sync or deploy pipeline (Argo CD, Flux, CI) just before the crash, or a live state changed outside Git.
+    (Category.BAD_DEPLOY, {"crash_loop", "recent_deploy"}, set()),
+    (Category.BAD_DEPLOY, {"crash_loop", "gitops_out_of_sync"}, set()),
     (Category.DEPENDENCY, {"dependency_down"}, set()),
     (Category.OOM, {"memory_near_limit"}, {"crash_loop"}),
     # Below the pod: hypervisor alarms, databases, the network, failing dependencies seen in traces.

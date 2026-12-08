@@ -510,6 +510,48 @@ class GitSourcesConfig(BaseModel):
     repos: list[GitRepo] = Field(default_factory=list)
 
 
+# --- More read-only sources as one list (docs/collectors.md). The blocks above keep working. ---
+
+COLLECTOR_KINDS = ("argocd", "flux", "splunk", "datadog", "dynatrace", "github_actions", "gitlab_ci", "jenkins",
+                   "azure_devops")
+
+
+class CollectorConfig(BaseModel):
+    """One external read-only source. `params` are filled from the incident ({{ target.workload }}), so one
+    entry serves every incident; a param that comes out empty skips the source for that incident."""
+
+    name: str
+    kind: str
+    enabled: bool = True
+    url: str | None = None
+    token_env: str | None = None  # read-only token (Argo CD account, Splunk, Dynatrace Api-Token, CI PAT)
+    app_key_env: str | None = None  # datadog: the application key (token_env holds the API key)
+    auth: HttpAuth = Field(default_factory=HttpAuth)
+    params: dict[str, Any] = Field(default_factory=dict)
+    lookback_minutes: int = 180  # changes (syncs, pipeline runs): how far before the alert to look
+    max_lines: int = 200  # logs
+    timeout_s: float = 20.0
+    # Only for incidents in these namespaces / of these workloads; empty = all.
+    namespaces: list[str] = Field(default_factory=list)
+    workloads: list[str] = Field(default_factory=list)
+
+    @field_validator("name")
+    @classmethod
+    def _name(cls, v: str) -> str:
+        import re  # noqa: PLC0415
+
+        if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,62}", v):
+            raise ValueError(f"collector name {v!r}: lowercase letters, digits, - and _")
+        return v
+
+    @field_validator("kind")
+    @classmethod
+    def _kind(cls, v: str) -> str:
+        if v not in COLLECTOR_KINDS:
+            raise ValueError(f"collector kind {v!r}: one of {', '.join(COLLECTOR_KINDS)}")
+        return v
+
+
 # --- Noise reduction, learning and verification (docs/adr/0005-learn-from-verified-fixes.md). ---
 
 
@@ -629,6 +671,8 @@ class Settings(BaseModel):
     policy: PolicyConfig = Field(default_factory=PolicyConfig)
     context: ContextConfig = Field(default_factory=ContextConfig)
     notify: NotifyConfig = Field(default_factory=NotifyConfig)
+    # More read-only sources: GitOps history, Splunk / Datadog / Dynatrace, CI/CD runs (docs/collectors.md).
+    collectors: list[CollectorConfig] = Field(default_factory=list)
     # Actions runbook steps can run at autonomy_level 2+ (docs/actions.md).
     actions: list[ActionConfig] = Field(default_factory=list)
     # Notification channels (docs/notifications.md). Empty = notify.webhook_url as one slack channel.
@@ -665,7 +709,8 @@ class Settings(BaseModel):
 
     @model_validator(mode="after")
     def _unique_notifications(self) -> Settings:
-        for what, items in (("notifications", self.notifications), ("actions", self.actions)):
+        for what, items in (("notifications", self.notifications), ("actions", self.actions),
+                            ("collectors", self.collectors)):
             names = [n.name for n in items]
             dup = sorted({n for n in names if names.count(n) > 1})
             if dup:

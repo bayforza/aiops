@@ -146,6 +146,18 @@ def _action_check(cfg: Any, level: int) -> Check:
     return Check(name, True, detail, required=False)
 
 
+def _collector_check(cfg: Any) -> Check:
+    """One external collector: its secrets are set (the source is asked during an analysis)."""
+    name = f"source {cfg.name}"[:22]
+    envs = [cfg.token_env, cfg.app_key_env, cfg.auth.token_env, cfg.auth.password_env]
+    missing = [e for e in envs if e and not os.environ.get(e)]
+    if cfg.kind in ("argocd", "splunk", "dynatrace", "jenkins", "azure_devops") and not cfg.url:
+        missing.append("url")
+    if missing:
+        return Check(name, False, f"{cfg.kind}; not set: {', '.join(missing)}", required=False)
+    return Check(name, True, cfg.kind, required=False)
+
+
 async def run_checks(s: Settings) -> list[Check]:
     env = s.environment
     checks = [Check("environment", True, f"{env.name} ({env.kind})")]
@@ -164,6 +176,7 @@ async def run_checks(s: Settings) -> list[Check]:
         checks.append(_input_check(inp))
         if inp.mode == "poll" and inp.kind == "alertmanager" and inp.url:
             tasks.append(_http("alertmanager", inp.url, inp.auth, "/api/v2/status", _am_detail))
+    checks.extend(_collector_check(c) for c in s.collectors if c.enabled)
     checks.extend(_notification_check(n) for n in s.effective_notifications())
     checks.extend(_action_check(a, s.policy.autonomy_level) for a in s.actions if a.enabled)
     for c in [s.llm, *s.local_llms]:

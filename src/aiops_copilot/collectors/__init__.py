@@ -3,6 +3,7 @@
 from .base import Collector, Window
 from .changes import GitChangesCollector
 from .database import DatabaseCollector
+from .external import ExternalCollector
 from .fixture import FixtureCollector
 from .gitremote import RemoteGitCollector
 from .kubernetes import KubernetesCollector
@@ -18,6 +19,7 @@ __all__ = [
     "Collector",
     "Window",
     "DatabaseCollector",
+    "ExternalCollector",
     "FixtureCollector",
     "GitChangesCollector",
     "KubernetesCollector",
