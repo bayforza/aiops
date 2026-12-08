@@ -6,3 +6,17 @@ metadata:
 data:
   config.yaml: |
 {{ include "aiops.config" . | indent 4 }}
+{{- if .Values.extraRunbooks }}
+---
+# Site runbooks (docs/actions.md): read after the shipped ones; the same id replaces a shipped runbook.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "aiops.fullname" . }}-runbooks
+  labels: {{- include "aiops.labels" . | nindent 4 }}
+data:
+{{- range $file, $body := .Values.extraRunbooks }}
+  {{ $file }}: |
+{{ (kindIs "string" $body) | ternary $body (toYaml $body) | indent 4 }}
+{{- end }}
+{{- end }}

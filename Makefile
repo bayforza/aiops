@@ -5,7 +5,7 @@ PY ?= $(if $(wildcard .venv/bin/python),.venv/bin/python,python3)
 ENV ?= mac
 CONFIG ?= environments/$(ENV).yaml
 
-.PHONY: setup cluster monitoring up run doctor eval eval-rules demo-ui test lint down scenario-% image lab-install lab-ui lab-uninstall helm-lint
+.PHONY: setup cluster monitoring up run doctor eval eval-rules demo-ui test lint down scenario-% image lab-install lab-ui lab-uninstall lab-argocd helm-lint
 
 setup:            ## install tools, pull the model, create venv (macOS)
 	./scripts/setup-mac.sh
@@ -37,6 +37,12 @@ lab-install: image  ## install the chart into kind (namespace aiops); UI login: 
 
 lab-ui:           ## open the in-cluster UI on http://localhost:8080/ui/
 	kubectl -n aiops port-forward svc/aiops-copilot 8080:8080
+
+lab-argocd:       ## Argo CD in kind + the payment-gateway Application, for the argocd_sync action (docs/actions.md)
+	helm repo add argo https://argoproj.github.io/argo-helm >/dev/null 2>&1 || true
+	helm upgrade --install argocd argo/argo-cd -n argocd --create-namespace -f deploy/argocd/values.yaml --wait
+	kubectl apply -f deploy/argocd/payment-gateway.yaml
+	@echo "next: charts/aiops-copilot/examples/lab-actions-values.yaml (token command at the top)"
 
 lab-uninstall:
 	helm uninstall aiops-copilot -n aiops

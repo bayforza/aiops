@@ -10,7 +10,7 @@ import time
 from datetime import timedelta
 from pathlib import Path
 
-from .actions import GitOpsActor
+from .actions import ActionRunner, GitOpsActor
 from .anonymize import Anonymizer
 from .audit import AuditLog
 from .collectors import Collector, Window
@@ -31,7 +31,7 @@ from .models import (
     Target,
     utcnow,
 )
-from .notify import NotificationHub
+from .notify import NotificationHub, step_record
 from .preprocess import deterministic_rca, render_context, summarize_logs
 from .providers import InvestigationRequest, Investigator, RuleSignalProvider, SignalProvider, merge_signals
 from .routing import CLOUD, decide, local_only_reason
@@ -134,7 +134,7 @@ class Pipeline:
                  cloud_llm: LLMClient | None = None, llms: list | None = None, *,
                  signal_providers: list[SignalProvider] | None = None,
                  escalation: Investigator | list[Investigator] | None = None,
-                 knowledge: KnowledgeBase | None = None):
+                 knowledge: KnowledgeBase | None = None, runner: ActionRunner | None = None):
         self.s = settings
         self.collectors = collectors
         self.runbooks = runbooks
@@ -154,6 +154,8 @@ class Pipeline:
         self.llms = list(llms) if llms is not None else ([llm] if llm is not None else [])
         self.llm = self.llms[0] if self.llms else None
         self.actor = actor
+        # Runs the runbook's actions at autonomy level 2+ (actions/runner.py, docs/actions.md).
+        self.runner = runner
         self.notifier = notifier
         self.audit = audit
         self.cloud_llm = cloud_llm
@@ -470,13 +472,39 @@ class Pipeline:
             incident.actions.append(record)
             self._audit("action", incident, kind=record.kind, status=record.status, url=record.url,
                         detail=record.detail)
+        await self._plan_actions(incident)
         if self.notifier:
-            # Actions taken during the analysis (the PR above) are part of this message; action.* events
-            # are for actions that run later.
+            # Actions taken during the analysis (the PR above, allow-listed actions) are part of this message;
+            # action.* events are for actions that wait for a person or run later.
             for record in await self.notifier.publish("incident.opened", incident):
                 incident.actions.append(record)
                 self._audit("notify", incident, on="incident.opened", status=record.status,
                             detail=record.detail)
+            waiting = next((st for st in incident.action_plan if st.status == "awaiting_approval"), None)
+            if waiting is not None:
+                for record in await self.notifier.publish("action.awaiting_approval", incident,
+                                                          action=step_record(waiting)):
+                    self._audit("notify", incident, on="action.awaiting_approval", status=record.status,
+                                detail=record.detail)
+
+    async def _plan_actions(self, incident: Incident) -> None:
+        """Level 2+: the runbook's actions become a plan; level 3 runs the allow-listed steps now."""
+        a = incident.analysis
+        policy = self.s.policy
+        runbook = self.runbooks.get(a.runbook_id)
+        if self.runner is None or policy.autonomy_level < 2 or runbook is None or not runbook.remediation.actions:
+            return
+        if a.confidence < policy.min_confidence:
+            a.notes.append(f"No action plan: confidence {a.confidence:.0%} < {policy.min_confidence:.0%}.")
+            return
+        incident.action_plan = self.runner.plan(incident, runbook, policy.auto_approve,
+                                                auto=policy.autonomy_level >= 3)
+        self._audit("actions_planned", incident, runbook=runbook.id,
+                    steps=[{"id": st.id, "action": st.action, "kind": st.kind, "status": st.status}
+                           for st in incident.action_plan])
+        for st in await self.runner.run_plan(incident):
+            self._audit("action_run", incident, step=st.id, action=st.action, kind=st.kind, status=st.status,
+                        detail=st.detail, url=st.url, approved_by=st.decided_by)
 
     def _save(self, incident: Incident) -> None:
         out = Path(self.s.output_dir) / "incidents"

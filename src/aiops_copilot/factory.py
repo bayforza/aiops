@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import os
 
-from .actions import GitOpsActor
+from .actions import ActionRunner, GitOpsActor
 from .audit import AuditLog
 from .collectors import (
     DatabaseCollector,
@@ -69,9 +69,10 @@ def build_pipeline(s: Settings, store=None) -> Pipeline:
     return Pipeline(
         settings=s,
         collectors=collectors,
-        runbooks=RunbookStore.from_dir(s.runbooks_dir),
+        runbooks=RunbookStore.from_dir(s.runbooks_dir, *s.extra_runbooks_dirs),
         llms=llms,
         actor=GitOpsActor(s.gitops, s.output_dir),
+        runner=ActionRunner.from_settings(s) if s.actions else None,
         notifier=NotificationHub.from_settings(s),
         audit=AuditLog(s.audit_path),
         cloud_llm=build_cloud_client(s.cloud, s.llm),

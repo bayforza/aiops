@@ -172,6 +172,25 @@ class ActionRecord(BaseModel):
     diff: str | None = None
 
 
+class ActionStep(BaseModel):
+    """One step of an incident's action plan (docs/actions.md): a configured action with filled params."""
+
+    id: str  # s1, s2, ... in plan order
+    runbook_id: str | None = None
+    action: str  # the configured action's name
+    kind: str  # argocd_sync | flux_reconcile | ansible_job | ...
+    params: dict[str, Any] = Field(default_factory=dict)
+    # awaiting_approval | approved | running | succeeded | failed | rejected | skipped
+    status: str = "awaiting_approval"
+    auto: bool = False  # allow-listed at autonomy level 3: ran without waiting for a person
+    decided_by: str | None = None
+    decided_at: datetime | None = None
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    detail: str = ""
+    url: str | None = None  # the run in the tool (workflow run, AWX job, pipeline)
+
+
 class ModelCall(BaseModel):
     """One request to a model, successful or not, for latency and usage reporting."""
 
@@ -194,6 +213,8 @@ class Incident(BaseModel):
     signals: list[Signal] = Field(default_factory=list)
     analysis: RCAResult = Field(default_factory=RCAResult)
     actions: list[ActionRecord] = Field(default_factory=list)
+    # Actions from the runbook (autonomy level 2+), run in order after approval (docs/actions.md).
+    action_plan: list[ActionStep] = Field(default_factory=list)
     timings_ms: dict[str, int] = Field(default_factory=dict)
     model_calls: list[ModelCall] = Field(default_factory=list)
     # When the webhook received the alert (the analysis may wait in the queue before it starts).

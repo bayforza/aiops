@@ -16,7 +16,8 @@ A pull request alone does not fix anything until something syncs or runs it.
 
 1. **Four interfaces, thin adapters.** Inputs (`InputAdapter`: a tool's payload → `Alert`), collectors (by
    data type: metrics, logs, traces, events, infrastructure, databases, changes), actions (`Action`) and
-   notifications (`Channel`, behind `NotificationHub`). Each tool is a small adapter selected by `kind:` in a list in the config and in
+   notifications (`Channel`, behind `NotificationHub`); actions run through `ActionRunner` (docs/actions.md).
+   Each tool is a small adapter selected by `kind:` in a list in the config and in
    the Helm values. The analysis core (grouping, signals, memory, models, evidence score, policy) does not
    change.
 2. **One webhook endpoint per input, not one generic endpoint and not one service per tool.** A generic

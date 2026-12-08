@@ -186,6 +186,8 @@ class EnvironmentConfig(BaseModel):
     # On a live environment these must be switched on explicitly, next to the setting they unlock.
     allow_pull_requests: bool = False
     allow_cloud: bool = False
+    allow_actions: bool = False  # autonomy_level 2+: run configured actions after an operator approves
+    allow_auto_actions: bool = False  # autonomy_level 3: run allow-listed actions without waiting
 
 
 class ServerConfig(BaseModel):
@@ -213,16 +215,63 @@ class GitOpsConfig(BaseModel):
 
 
 class PolicyConfig(BaseModel):
-    # 0 = analyse and notify only; 1 = may also open pull requests.
-    # Executing changes directly (level 2+) is intentionally not implemented.
+    # 0 = analyse and notify only; 1 = may also open pull requests; 2 = may run the runbook's actions after an
+    # operator approves them in the UI; 3 = as 2, and allow-listed runbook + action pairs run without waiting
+    # (docs/actions.md, docs/adr/0007-integrations.md).
     autonomy_level: int = 0
     min_confidence: float = 0.6
+    # Level 3: "<runbook id>:<action name>" pairs that run without approval ("<runbook id>:*" = all its steps).
+    auto_approve: list[str] = Field(default_factory=list)
+    # Who may approve or reject actions: operator or admin.
+    approver_role: Literal["operator", "admin"] = "operator"
+    # Start the verification window when every step of an action plan succeeded.
+    verify_after_actions: bool = True
 
     @field_validator("autonomy_level")
     @classmethod
     def _level(cls, v: int) -> int:
-        if v not in (0, 1):
-            raise ValueError("autonomy_level must be 0 (notify) or 1 (pull requests); level 2+ is not supported")
+        if v not in (0, 1, 2, 3):
+            raise ValueError("autonomy_level must be 0 (notify), 1 (pull requests), 2 (approved actions) "
+                             "or 3 (allow-listed actions run without approval)")
+        return v
+
+
+# --- Actions (docs/actions.md): changes go through the organisation's delivery systems ---
+
+ACTION_KINDS = ("argocd_sync", "flux_reconcile", "ansible_job", "github_workflow", "gitlab_pipeline",
+                "jenkins_job", "azure_devops_pipeline", "webhook")
+
+
+class ActionConfig(BaseModel):
+    """One action a runbook step can name. `params` are filled from the incident ({{ target.workload }})
+    and may be overridden per runbook step. Credentials are separate from the read-only collector ones."""
+
+    name: str
+    kind: str
+    enabled: bool = True
+    url: str | None = None  # the tool's API (Argo CD, AWX, GitLab, Jenkins, Azure DevOps org URL, webhook)
+    token_env: str | None = None  # bearer token / PAT / trigger token, by kind
+    auth: HttpAuth = Field(default_factory=HttpAuth)  # CA, basic auth (Jenkins user + API token), headers
+    params: dict[str, Any] = Field(default_factory=dict)
+    timeout_s: float = 30.0
+    # flux_reconcile: kubeconfig with the narrow write role; unset = the pod's ServiceAccount / kubernetes.*.
+    kubeconfig: str | None = None
+    context: str | None = None
+
+    @field_validator("name")
+    @classmethod
+    def _name(cls, v: str) -> str:
+        import re  # noqa: PLC0415
+
+        if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,62}", v):
+            raise ValueError(f"action name {v!r}: lowercase letters, digits, - and _")
+        return v
+
+    @field_validator("kind")
+    @classmethod
+    def _kind(cls, v: str) -> str:
+        if v not in ACTION_KINDS:
+            raise ValueError(f"action kind {v!r}: one of {', '.join(ACTION_KINDS)}")
         return v
 
 
@@ -580,6 +629,8 @@ class Settings(BaseModel):
     policy: PolicyConfig = Field(default_factory=PolicyConfig)
     context: ContextConfig = Field(default_factory=ContextConfig)
     notify: NotifyConfig = Field(default_factory=NotifyConfig)
+    # Actions runbook steps can run at autonomy_level 2+ (docs/actions.md).
+    actions: list[ActionConfig] = Field(default_factory=list)
     # Notification channels (docs/notifications.md). Empty = notify.webhook_url as one slack channel.
     notifications: list[NotificationConfig] = Field(default_factory=list)
     signals: SignalsConfig = Field(default_factory=SignalsConfig)
@@ -596,6 +647,9 @@ class Settings(BaseModel):
     verification: VerificationConfig = Field(default_factory=VerificationConfig)
     auth: AuthConfig = Field(default_factory=AuthConfig)
     runbooks_dir: str = "runbooks"
+    # More runbook directories read after runbooks_dir; a runbook with the same id replaces the shipped one
+    # (the chart's extraRunbooks ConfigMap).
+    extra_runbooks_dirs: list[str] = Field(default_factory=list)
     output_dir: str = "out"
     audit_path: str = "out/audit.jsonl"
     # SQLite file holding incidents, received alerts and operator feedback for the UI.
@@ -611,10 +665,11 @@ class Settings(BaseModel):
 
     @model_validator(mode="after")
     def _unique_notifications(self) -> Settings:
-        names = [n.name for n in self.notifications]
-        dup = sorted({n for n in names if names.count(n) > 1})
-        if dup:
-            raise ValueError(f"notifications: duplicate names {dup}")
+        for what, items in (("notifications", self.notifications), ("actions", self.actions)):
+            names = [n.name for n in items]
+            dup = sorted({n for n in names if names.count(n) > 1})
+            if dup:
+                raise ValueError(f"{what}: duplicate names {dup}")
         return self
 
     def effective_notifications(self) -> list[NotificationConfig]:
@@ -645,6 +700,10 @@ class Settings(BaseModel):
         if not self.gitops.dry_run and not self.environment.allow_pull_requests:
             raise ValueError(f"environment {env!r} is live: gitops.dry_run must stay true "
                              "unless environment.allow_pull_requests is true")
+        if self.policy.autonomy_level >= 2 and not self.environment.allow_actions:
+            raise ValueError(f"environment {env!r} is live: autonomy_level 2+ needs environment.allow_actions")
+        if self.policy.autonomy_level >= 3 and not self.environment.allow_auto_actions:
+            raise ValueError(f"environment {env!r} is live: autonomy_level 3 needs environment.allow_auto_actions")
         if self.cloud.enabled and not self.environment.allow_cloud:
             raise ValueError(f"environment {env!r} is live: cloud.enabled needs environment.allow_cloud")
         if self.kubernetes.enabled and not self.kubernetes.in_cluster and not self.kubernetes.context:

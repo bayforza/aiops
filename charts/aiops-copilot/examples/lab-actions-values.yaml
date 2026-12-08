@@ -1,0 +1,37 @@
+# Approved actions in the kind lab (docs/actions.md), on top of lab-values.yaml:
+#   helm upgrade --install argocd argo/argo-cd -n argocd --create-namespace -f deploy/argocd/values.yaml
+#   kubectl apply -f deploy/argocd/payment-gateway.yaml
+#   TOKEN=$(kubectl -n argocd exec argocd-application-controller-0 -- \
+#           argocd account generate-token --account aiops --core)
+#   helm upgrade aiops-copilot charts/aiops-copilot -n aiops --reuse-values \
+#     -f charts/aiops-copilot/examples/lab-values.yaml -f charts/aiops-copilot/examples/lab-actions-values.yaml \
+#     --set-string secrets.values.AIOPS_ARGOCD_TOKEN="$TOKEN"
+#   make scenario-bad-deploy    # then approve the plan on the incident page
+config:
+  policy:
+    autonomy_level: 2
+  actions:
+    - name: argocd-sync
+      kind: argocd_sync
+      url: http://argocd-server.argocd.svc
+      token_env: AIOPS_ARGOCD_TOKEN
+      params: {application: "{{ target.workload }}"}
+extraRunbooks:
+  lab.yaml: |
+    # The shipped rollback runbook, plus: sync the Argo CD Application back to Git.
+    - id: bad-deploy-rollback
+      title: Crash after the latest deploy - roll back to the previous image
+      category: bad_deploy
+      match:
+        signals: [recent_rollout, crash_loop, app_error]
+        alerts: [KubePodCrashLooping, KubeDeploymentReplicasMismatch]
+      description: The application crashes on startup after the change shipped in the new image.
+      steps:
+        - Review the changes (commits, image) between the new and previous revision.
+        - Roll back to the previous image and analyse the error with the application team.
+      remediation:
+        kind: gitops_patch
+        action: rollback_image
+        params: {}
+        actions:
+          - {action: argocd-sync}

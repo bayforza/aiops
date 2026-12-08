@@ -1,0 +1,28 @@
+# Argo CD for the kind lab (docs/actions.md): enough to try the argocd_sync action end to end.
+# Small: no Dex, no notifications controller, no ApplicationSet controller, one replica each.
+dex:
+  enabled: false
+notifications:
+  enabled: false
+applicationSet:
+  replicas: 0
+redis:
+  resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 128Mi}}
+controller:
+  resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {memory: 512Mi}}
+repoServer:
+  resources: {requests: {cpu: 20m, memory: 64Mi}, limits: {memory: 256Mi}}
+server:
+  resources: {requests: {cpu: 20m, memory: 64Mi}, limits: {memory: 256Mi}}
+configs:
+  params:
+    server.insecure: true   # plain HTTP inside the lab cluster
+  cm:
+    # The copilot's own account: an API key only, no UI login.
+    accounts.aiops: apiKey
+  rbac:
+    # Least privilege: read and sync applications, nothing else.
+    policy.csv: |
+      p, role:aiops-sync, applications, get, */*, allow
+      p, role:aiops-sync, applications, sync, */*, allow
+      g, aiops, role:aiops-sync

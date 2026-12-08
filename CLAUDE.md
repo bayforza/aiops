@@ -23,8 +23,8 @@ Check with `uname` / `$env:OS` before choosing commands. On Windows use PowerShe
   asks for diagnosis.
 - The copilot uses only `.secrets/dc01-ops-rke2-vmw-ro.kubeconfig`. Do not point `kubernetes.kubeconfig`
   at the admin kubeconfig to "make doctor pass".
-- Do not set `gitops.dry_run: false`, `cloud.enabled: true` or the `environment.allow_*` flags in
-  `ops.yaml` unless the user explicitly asks in this session.
+- Do not set `gitops.dry_run: false`, `cloud.enabled: true`, `policy.autonomy_level` 2 or higher, `actions`
+  or the `environment.allow_*` flags in `ops.yaml` unless the user explicitly asks in this session.
 - Never commit `environments/ops.yaml`, `.secrets/`, kubeconfigs, tokens or `out/`.
 
 ## Everyday commands
@@ -41,5 +41,7 @@ make doctor      # ENV=mac by default; on Windows: .\scripts\ops\ops.ps1 doctor
 - English in code, docs and user-facing messages.
 - File IO always with `encoding="utf-8"` (the code runs on Windows).
 - New settings go in `config.py` with a comment, and in `environments/*.example.yaml` / `config.example.yaml`.
-- Anything that touches a cluster is read-only; remediation is a proposed patch or PR, never executed.
+- The copilot's own cluster access is read-only. Remediation is a proposed patch or PR, or (autonomy level 2+,
+  ADR 0007) an action run through a delivery system (Argo CD, Flux, AWX, CI) after approval; never
+  `kubectl apply/exec` by the copilot.
 - Design decisions get an ADR in `docs/adr/`.
