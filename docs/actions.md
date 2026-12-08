@@ -110,6 +110,43 @@ actionsRBAC:
 That grants `get` and `patch` on Flux objects there and nothing else; the rest of the copilot stays
 read-only. Outside the cluster, give the action its own `kubeconfig` (and `context`) with that role.
 
+### Terraform: plan, approve, apply
+
+Infrastructure fixes (a full datastore, a node pool that is too small) go through the Terraform pipeline you
+already have, in two runbook steps. Each step waits for approval on its own, so the plan is reviewed before
+anything is applied:
+
+```yaml
+actions:
+  - name: tf-plan
+    kind: github_workflow             # or gitlab_pipeline, jenkins_job, azure_devops_pipeline
+    token_env: AIOPS_GITHUB_ACTIONS_TOKEN
+    params: {repo: acme/infra, workflow: terraform.yml, ref: main,
+             inputs: {command: plan, stack: "{{ labels.cluster }}", incident: "{{ id }}"}}
+  - name: tf-apply
+    kind: github_workflow
+    token_env: AIOPS_GITHUB_ACTIONS_TOKEN
+    params: {repo: acme/infra, workflow: terraform.yml, ref: main,
+             inputs: {command: apply, stack: "{{ labels.cluster }}", incident: "{{ id }}"}}
+```
+
+```yaml
+- id: datastore-full
+  title: Datastore or storage container almost full
+  category: disk_full
+  match: {alerts: [VMwareDatastoreFull, NutanixStorageContainerFull]}
+  remediation:
+    kind: manual
+    actions:
+      - {action: tf-plan}
+      - {action: tf-apply}
+```
+
+The first approval queues the plan; its run link is on the incident. Read the plan there, then approve (or
+reject) the apply step. Keep `auto_approve` empty for `tf-apply`. Let the pipeline itself keep its own
+protections (a protected environment with required reviewers on `apply`), so a leaked token cannot apply
+alone.
+
 ## Credentials
 
 Action credentials are separate from the read-only collector credentials: give each action a token that can

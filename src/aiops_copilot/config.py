@@ -338,7 +338,7 @@ class NotifyConfig(BaseModel):
 
 # --- Notification channels (docs/notifications.md, docs/adr/0007-integrations.md) ---
 
-NOTIFY_KINDS = ("slack", "teams", "email", "grafana_irm", "pagerduty", "opsgenie", "webhook")
+NOTIFY_KINDS = ("slack", "teams", "email", "grafana_irm", "pagerduty", "opsgenie", "webhook", "jira", "servicenow")
 NOTIFY_EVENTS = (
     "incident.opened", "incident.resolved",
     "action.awaiting_approval", "action.succeeded", "action.failed",
@@ -361,6 +361,24 @@ class SmtpConfig(BaseModel):
     to: list[str] = Field(default_factory=list)
 
 
+class TicketConfig(BaseModel):
+    """jira and servicenow channels: one ticket per incident (group), found again by the incident's dedup key."""
+
+    project: str | None = None  # jira: project key, e.g. OPS
+    issue_type: str = "Task"  # jira
+    labels: list[str] = Field(default_factory=list)  # jira: added to the copilot's own labels
+    # jira: the transition that closes the issue on incident.resolved / verification.worked (e.g. "Done");
+    # empty = only a comment.
+    resolve_transition: str | None = None
+    table: str = "incident"  # servicenow
+    # Extra fields for the new ticket, with {{ path }} placeholders like webhook templates
+    # (jira: {"priority": {"name": "High"}}; servicenow: {"assignment_group": "Platform Ops"}).
+    fields: dict[str, Any] = Field(default_factory=dict)
+    # servicenow: what resolving sets. close_code values differ between instances: check yours.
+    resolve_fields: dict[str, Any] = Field(default_factory=lambda: {
+        "state": "6", "close_code": "Solution provided", "close_notes": "{{ text }}"})
+
+
 class NotificationConfig(BaseModel):
     """One notification channel: where it goes, which events it gets, and for which incidents."""
 
@@ -376,6 +394,7 @@ class NotificationConfig(BaseModel):
     token_env: str | None = None
     channel: str | None = None  # slack with token_env: the channel to post to
     smtp: SmtpConfig = Field(default_factory=SmtpConfig)  # email
+    ticket: TicketConfig = Field(default_factory=TicketConfig)  # jira, servicenow
     auth: HttpAuth = Field(default_factory=HttpAuth)  # webhook: CA, bearer token, basic auth, headers
     # webhook: the JSON body, with {{ path }} placeholders (docs/notifications.md); unset = the default body.
     template: Any = None
@@ -409,6 +428,14 @@ class NotificationConfig(BaseModel):
         if bad:
             raise ValueError(f"notification events {bad}: known events are {', '.join(NOTIFY_EVENTS)}")
         return list(NOTIFY_EVENTS) if "*" in v else v
+
+    @model_validator(mode="after")
+    def _ticket(self) -> NotificationConfig:
+        if self.kind in ("jira", "servicenow") and not (self.url or self.url_env):
+            raise ValueError(f"notification {self.name}: {self.kind} needs url (the instance base URL)")
+        if self.kind == "jira" and not self.ticket.project:
+            raise ValueError(f"notification {self.name}: jira needs ticket.project")
+        return self
 
 
 # --- Sources beyond Kubernetes, Prometheus and Loki (docs/sources.md). All read-only, all off by default. ---

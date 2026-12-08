@@ -52,7 +52,7 @@ config:
   notify:
     ui_url: ""              # the UI's ingress URL; notifications link to the incident when set
   # Notification channels (docs/notifications.md). Kinds: slack, teams, email, grafana_irm, pagerduty,
-  # opsgenie (also Jira Service Management Ops), webhook. Events: incident.opened, incident.resolved,
+  # opsgenie (also Jira Service Management Ops), jira, servicenow, webhook. Events: incident.opened, incident.resolved,
   # action.awaiting_approval, action.succeeded, action.failed, verification.worked, verification.failed
   # ("*" = all). Filters: severities, namespaces, sources (input names), categories, min_confidence.
   # Webhook URLs that act as secrets (Slack, Teams, Grafana IRM) go in `secrets` and are named by url_env.

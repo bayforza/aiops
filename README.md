@@ -76,7 +76,7 @@ Directory groups. Guide: [docs/helm.md](docs/helm.md). HolmesGPT next to it: [do
 All sources and their least-privilege accounts: [docs/sources.md](docs/sources.md). Alert inputs (Alertmanager,
 Grafana, PagerDuty, Opsgenie, Datadog, Dynatrace, Splunk, Zabbix, Elastic, OpenSearch, Azure, AWS, GCP, e-mail,
 generic JSON): [docs/inputs.md](docs/inputs.md). Notifications (Slack, Teams, e-mail, Grafana IRM, PagerDuty,
-Opsgenie / JSM, any webhook) by event and filter: [docs/notifications.md](docs/notifications.md). More sources
+Opsgenie / JSM, Jira, ServiceNow, any webhook) by event and filter: [docs/notifications.md](docs/notifications.md). More sources
 (Argo CD / Flux history, Splunk, Datadog, Dynatrace, GitHub Actions, GitLab CI, Jenkins, Azure DevOps):
 [docs/collectors.md](docs/collectors.md).
 
@@ -270,7 +270,7 @@ The model writes `root_cause` in the language set by `llm.language` (default `en
 | 3d | Helm chart (copilot + Ollama + pgvector), login with LDAP / Active Directory, VMware, Nutanix, databases, network, Elasticsearch/OpenSearch/Graylog, Tempo/Jaeger, GitHub/GitLab, HolmesGPT adapter | This release |
 | 3e | Interactive Slack/Teams buttons (rate, mark fix applied) | Next |
 | 3f | Integrations: alert inputs from 15 tools, notification channels (Slack, Teams, e-mail, Grafana IRM, PagerDuty, Opsgenie, webhook), approved actions (Argo CD, Flux, AWX, GitHub/GitLab/Jenkins/Azure DevOps pipelines), collectors for Argo CD, Flux, CI, Splunk, Datadog, Dynatrace; Academy lessons for each | This release |
-| 4 | Remediation: Terraform plan + approval, Jira/ServiceNow tickets (Argo CD sync, AWX and verification after actions shipped in 3f) | Planned |
+| 4 | Remediation: Jira and ServiceNow tickets (open, update, close per incident), Terraform plan and apply as two approved pipeline steps (docs/actions.md) | This release |
 | E1-E6 | Engines: k8sgpt as a signal provider, HolmesGPT as deep investigation, behind our decision layer. See [ROADMAP.md](ROADMAP.md) | E1 done |
 | 3c | Two environments: Mac lab + live cluster from Windows (poll mode, read-only SA, live guardrails, doctor) | Done |
 | ★ | CI, signed images, 20+ scenarios including infrastructure and database cases, demo video | Planned |
