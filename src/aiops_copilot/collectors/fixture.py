@@ -22,3 +22,5 @@ class FixtureCollector:
         ctx.log_lines.extend(src.log_lines)
         ctx.metrics.extend(src.metrics)
         ctx.changes.extend(src.changes)
+        ctx.findings.extend(src.findings)
+        ctx.traces.extend(src.traces)
