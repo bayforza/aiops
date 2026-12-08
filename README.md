@@ -3,7 +3,8 @@
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
 **New here?** Watch the animated walkthrough: [AIOps Copilot Academy](https://bayforza.github.io/aiops/)
-(live topology, every pipeline stage and ten incident scenarios; source in [`site/`](site/)).
+(live topology with inputs, collectors, the six analysis steps, actions and notifications, every pipeline stage
+and ten incident scenarios; source in [`site/`](site/)).
 
 A **read-only** incident copilot that runs inside your organisation, installed with one Helm chart into any
 Kubernetes cluster. It groups the alerts of one problem into one incident, gathers context from every layer
@@ -264,7 +265,8 @@ The model writes `root_cause` in the language set by `llm.language` (default `en
 | 3b | PostgreSQL + pgvector, RAG over verified incidents, answers from memory, 24 h fix verification, alert grouping, LoRA scripts | This release |
 | 3d | Helm chart (copilot + Ollama + pgvector), login with LDAP / Active Directory, VMware, Nutanix, databases, network, Elasticsearch/OpenSearch/Graylog, Tempo/Jaeger, GitHub/GitLab, HolmesGPT adapter | This release |
 | 3e | Interactive Slack/Teams buttons (rate, mark fix applied) | Next |
-| 4 | Remediation: real GitHub PRs, ArgoCD tracking and post-deploy verification, Terraform plan + approval, Ansible/AWX, Jira/ServiceNow tickets | Planned |
+| 3f | Integrations: alert inputs from 15 tools, notification channels (Slack, Teams, e-mail, Grafana IRM, PagerDuty, Opsgenie, webhook), approved actions (Argo CD, Flux, AWX, GitHub/GitLab/Jenkins/Azure DevOps pipelines), collectors for Argo CD, Flux, CI, Splunk, Datadog, Dynatrace; Academy lessons for each | This release |
+| 4 | Remediation: Terraform plan + approval, Jira/ServiceNow tickets (Argo CD sync, AWX and verification after actions shipped in 3f) | Planned |
 | E1-E6 | Engines: k8sgpt as a signal provider, HolmesGPT as deep investigation, behind our decision layer. See [ROADMAP.md](ROADMAP.md) | E1 done |
 | 3c | Two environments: Mac lab + live cluster from Windows (poll mode, read-only SA, live guardrails, doctor) | Done |
 | ★ | CI, signed images, 20+ scenarios including infrastructure and database cases, demo video | Planned |
