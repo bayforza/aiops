@@ -98,6 +98,86 @@ class AlertSourceConfig(BaseModel):
     include_silenced: bool = False  # silenced or inhibited alerts are skipped by default
 
 
+INPUT_KINDS = (
+    "alertmanager", "grafana", "pagerduty", "opsgenie", "datadog", "dynatrace", "splunk", "zabbix",
+    "elasticsearch", "opensearch", "azure_monitor", "cloudwatch", "gcp_monitoring", "generic", "email",
+)
+
+
+class EmailRule(BaseModel):
+    """One way to read an alert out of an e-mail: regexes with named groups become labels."""
+
+    subject: str | None = None  # regex on the subject, e.g. "^\\[(?P<severity>\\w+)\\] (?P<alertname>.+)"
+    body: str | None = None  # regex on the plain-text body (searched, not matched from the start)
+    from_: str | None = Field(None, alias="from")  # only mails whose From contains this
+    # A subject matching this marks the mail as a recovery ("resolved") for the same alert.
+    resolved_subject: str | None = None
+    labels: dict[str, str] = Field(default_factory=dict)  # constant labels added to every match
+
+    model_config = {"populate_by_name": True}
+
+
+class ImapConfig(BaseModel):
+    host: str = "localhost"
+    port: int = 993
+    username: str = ""
+    password_env: str = "AIOPS_IMAP_PASSWORD"
+    folder: str = "INBOX"
+    ssl: bool = True
+    # Read mails are marked \\Seen; only unseen mails are read on the next poll.
+    mark_seen: bool = True
+
+
+class InputConfig(BaseModel):
+    """One alert source (docs/inputs.md). Push sources post to /webhook/<name>; poll sources are read."""
+
+    name: str
+    kind: str
+    enabled: bool = True
+    mode: Literal["webhook", "poll"] = "webhook"  # email is always polled
+    # Push: the shared secret the sender puts in "Authorization: Bearer ..." (or ?token= when the tool
+    # cannot set headers). Unset = auth.webhook_token_env, and open when that is unset too (a lab).
+    token_env: str | None = None
+    # Push: HMAC signing secret where the tool signs its requests (PagerDuty v3 webhooks).
+    signing_secret_env: str | None = None
+    # Poll: the tool's API.
+    url: str | None = None
+    auth: HttpAuth = Field(default_factory=HttpAuth)
+    interval_s: float = 30.0
+    index: str | None = None  # elasticsearch/opensearch poll: the alerts index
+    query: dict = Field(default_factory=dict)  # extra filter for poll sources (kind-specific)
+    # Generic mapping (kind generic, or overriding a preset): target field -> "$.json.path" or a constant.
+    items: str | None = None  # path to a list when one request carries several alerts
+    mapping: dict[str, str] = Field(default_factory=dict)
+    resolved_values: list[str] = Field(default_factory=list)  # status values that mean "cleared"
+    severity_map: dict[str, str] = Field(default_factory=dict)  # tool severity -> critical|warning|info
+    labels: dict[str, str] = Field(default_factory=dict)  # constant labels added to every alert
+    # E-mail.
+    imap: ImapConfig | None = None
+    rules: list[EmailRule] = Field(default_factory=list)
+    # Filters (all sources): start small on a live cluster.
+    namespaces: list[str] = Field(default_factory=list)
+    exclude_namespaces: list[str] = Field(default_factory=list)
+    severities: list[str] = Field(default_factory=list)  # after normalisation: critical|warning|info
+    include_silenced: bool = False  # alertmanager poll only
+
+    @field_validator("name")
+    @classmethod
+    def _name(cls, v: str) -> str:
+        import re  # noqa: PLC0415
+
+        if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,62}", v):
+            raise ValueError(f"input name {v!r}: lowercase letters, digits, - and _ (it becomes /webhook/<name>)")
+        return v
+
+    @field_validator("kind")
+    @classmethod
+    def _kind(cls, v: str) -> str:
+        if v not in INPUT_KINDS:
+            raise ValueError(f"unknown input kind {v!r}; available: {', '.join(INPUT_KINDS)}")
+        return v
+
+
 class EnvironmentConfig(BaseModel):
     """Which environment this config describes. "live" turns on guardrails (see Settings._live_guardrails)."""
 
@@ -408,6 +488,8 @@ class Settings(BaseModel):
     environment: EnvironmentConfig = Field(default_factory=EnvironmentConfig)
     server: ServerConfig = Field(default_factory=ServerConfig)
     alert_source: AlertSourceConfig = Field(default_factory=AlertSourceConfig)
+    # Alert sources (docs/inputs.md). Empty = one Alertmanager source built from alert_source above.
+    inputs: list[InputConfig] = Field(default_factory=list)
     llm: LLMConfig = Field(default_factory=LLMConfig)
     # More local models, tried in order when the one before fails or times out.
     local_llms: list[LLMConfig] = Field(default_factory=list)
@@ -437,6 +519,24 @@ class Settings(BaseModel):
     audit_path: str = "out/audit.jsonl"
     # SQLite file holding incidents, received alerts and operator feedback for the UI.
     store_path: str = "out/aiops.db"
+
+    @model_validator(mode="after")
+    def _unique_inputs(self) -> Settings:
+        names = [i.name for i in self.inputs]
+        dup = sorted({n for n in names if names.count(n) > 1})
+        if dup:
+            raise ValueError(f"inputs: duplicate names {dup} (each name is its own /webhook/<name>)")
+        return self
+
+    def effective_inputs(self) -> list[InputConfig]:
+        """The configured inputs, or the single Alertmanager source alert_source describes (older configs)."""
+        if self.inputs:
+            return [i for i in self.inputs if i.enabled]
+        a = self.alert_source
+        return [InputConfig(name="alertmanager", kind="alertmanager", mode=a.mode, url=a.alertmanager_url,
+                            auth=a.auth, interval_s=a.interval_s, namespaces=a.namespaces,
+                            exclude_namespaces=a.exclude_namespaces, severities=a.severities,
+                            include_silenced=a.include_silenced)]
 
     @model_validator(mode="after")
     def _live_guardrails(self) -> Settings:

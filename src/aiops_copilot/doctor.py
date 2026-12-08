@@ -8,6 +8,7 @@ Exit code 1 when a check fails. On a live environment, cluster credentials that 
 from __future__ import annotations
 
 import asyncio
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -98,6 +99,22 @@ def check_kubernetes(s: Settings, auth_api: Any = None, core_api: Any = None) ->
     return checks
 
 
+def _input_check(inp: Any) -> Check:
+    """Configuration of one alert input: its secrets are set (the request itself comes from the tool)."""
+    name = f"input {inp.name}"[:22]
+    if inp.kind == "email" or inp.mode == "poll":
+        missing = [e for e in (inp.auth.token_env, inp.auth.password_env,
+                               inp.imap.password_env if inp.imap else None) if e and not os.environ.get(e)]
+        where = inp.url or (inp.imap.host if inp.imap else "?")
+        detail = f"{inp.kind}, polls {where} every {inp.interval_s:g} s"
+    else:
+        missing = [e for e in (inp.token_env, inp.signing_secret_env) if e and not os.environ.get(e)]
+        detail = f"{inp.kind}, POST /webhook/{inp.name}" + ("" if inp.token_env else " (shared webhook token)")
+    if missing:
+        return Check(name, False, f"{detail}; not set: {', '.join(missing)}")
+    return Check(name, True, detail)
+
+
 async def run_checks(s: Settings) -> list[Check]:
     env = s.environment
     checks = [Check("environment", True, f"{env.name} ({env.kind})")]
@@ -112,9 +129,10 @@ async def run_checks(s: Settings) -> list[Check]:
                            "/api/v1/query?query=" + quote(q), _prom_detail))
     if s.loki.enabled:
         tasks.append(_http("loki", s.loki.url, s.loki.auth, "/ready", lambda r: "ready"))
-    if s.alert_source.mode == "poll":
-        tasks.append(_http("alertmanager", s.alert_source.alertmanager_url, s.alert_source.auth,
-                           "/api/v2/status", _am_detail))
+    for inp in s.effective_inputs():
+        checks.append(_input_check(inp))
+        if inp.mode == "poll" and inp.kind == "alertmanager" and inp.url:
+            tasks.append(_http("alertmanager", inp.url, inp.auth, "/api/v2/status", _am_detail))
     for c in [s.llm, *s.local_llms]:
         if c.enabled:
             tasks.append(_http(f"llm {c.name or c.model}"[:22], c.base_url, HttpAuth(), "/models",

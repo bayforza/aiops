@@ -11,10 +11,12 @@ config:
     kind: live
     allow_pull_requests: false
     allow_cloud: false
-  alert_source:
-    mode: poll                # read the Alertmanager API; its configuration stays untouched
-    alertmanager_url: http://rancher-monitoring-alertmanager.cattle-monitoring-system.svc:9093
-    exclude_namespaces: [kube-system, cattle-system]
+  inputs:
+    - name: alertmanager
+      kind: alertmanager
+      mode: poll              # read the Alertmanager API; its configuration stays untouched
+      url: http://rancher-monitoring-alertmanager.cattle-monitoring-system.svc:9093
+      exclude_namespaces: [kube-system, cattle-system]
   prometheus:
     url: http://rancher-monitoring-prometheus.cattle-monitoring-system.svc:9090
     labels: {cluster: dc01-ops}

@@ -1,4 +1,4 @@
-"""HTTP API: Alertmanager webhook receiver, incident API for the UI, feedback and statistics."""
+"""HTTP API: alert webhooks (one per input, docs/inputs.md), incident API for the UI, feedback, statistics."""
 
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 from . import __version__
 from .auth import COOKIE, Authenticator, AuthError, User
 from .correlate import Correlator
+from .inputs import InputError, InputHub
 from .models import Alert, Incident, utcnow
 from .pipeline import Pipeline
 from .stats import compute
@@ -27,12 +28,6 @@ log = logging.getLogger("aiops.server")
 UI_DIR = Path(__file__).parent / "ui"
 
 Vote = Literal["correct", "partial", "wrong"]
-
-
-class AlertmanagerPayload(BaseModel):
-    status: str = "firing"
-    alerts: list[Alert] = Field(default_factory=list)
-    commonLabels: dict[str, str] = Field(default_factory=dict)
 
 
 class FeedbackIn(BaseModel):
@@ -79,8 +74,9 @@ def summary(inc: Incident, vote: dict[str, Any] | None) -> dict[str, Any]:
 
 def create_app(pipeline: Pipeline, dedupe_seconds: int = 900, max_concurrent: int = 1,
                store: Store | None = None, poller: Any = None, correlator: Correlator | None = None,
-               verifier: Any = None, auth: Authenticator | None = None) -> FastAPI:
-    """poller: an AlertmanagerPoller for pull mode (alert_source.mode: poll); None = webhook only.
+               verifier: Any = None, auth: Authenticator | None = None, inputs: InputHub | None = None) -> FastAPI:
+    """inputs: the alert sources (webhook adapters and pollers); default: built from the settings.
+    poller: an extra poller object with poll_once() (kept for older callers and tests).
     correlator: alert grouping (defaults to one built from the settings). verifier: post-action
     verification (verify.Verifier); its loop runs in the background. auth: login (auth.Authenticator)."""
     poll_state: dict[str, Any] = {"last_ok": None, "last_error": None, "polls": 0}
@@ -88,12 +84,19 @@ def create_app(pipeline: Pipeline, dedupe_seconds: int = 900, max_concurrent: in
     correlator = correlator or Correlator(pipeline.s.correlation, store)
     if auth is None and pipeline.s.auth.enabled:
         auth = Authenticator(pipeline.s.auth)
+    if inputs is None:
+        configured = pipeline.s.effective_inputs()
+        if poller is not None:  # the caller polls Alertmanager itself
+            configured = [c for c in configured if c.mode == "webhook" and c.kind != "email"]
+        inputs = InputHub(configured)
 
     @contextlib.asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         loops = []
         if poller is not None:
             loops.append(asyncio.create_task(poll_loop()))
+        for p in inputs.pollers:
+            loops.append(asyncio.create_task(input_poll_loop(p)))
         if verifier is not None and pipeline.s.verification.enabled:
             loops.append(asyncio.create_task(verify_loop()))
         yield
@@ -110,9 +113,7 @@ def create_app(pipeline: Pipeline, dedupe_seconds: int = 900, max_concurrent: in
         if auth is None or path.startswith(_OPEN_PATHS):
             return await call_next(request)
         if path.startswith("/webhook/"):
-            if not auth.webhook_ok(request.headers.get("authorization")):
-                return JSONResponse({"detail": "invalid webhook token"}, status_code=401)
-            return await call_next(request)
+            return await call_next(request)  # each input checks its own token (or auth.webhook_token_env)
         user = auth.read(request.cookies.get(COOKIE))
         if user is None:
             if path.startswith("/ui") or path == "/":
@@ -234,6 +235,22 @@ def create_app(pipeline: Pipeline, dedupe_seconds: int = 900, max_concurrent: in
                 poll_state["last_error"] = str(exc)
             await asyncio.sleep(interval)
 
+    async def input_poll_loop(p: Any) -> None:
+        name = p.cfg.name
+        while True:
+            try:
+                new, gone = await p.poll_once()
+                alerts = inputs.tag(p.cfg, [*new, *gone])
+                if alerts:
+                    result = ingest(alerts)
+                    log.info("input %s: %d alerts, accepted %s", name, len(alerts), result["accepted"])
+                else:
+                    inputs.state[name]["last_ok"] = utcnow().isoformat()
+            except Exception as exc:  # noqa: BLE001 - keep polling; the UI shows the error
+                log.warning("input %s poll failed: %s", name, exc)
+                inputs.state[name]["last_error"] = str(exc)
+            await asyncio.sleep(p.cfg.interval_s)
+
     # Login ----------------------------------------------------------------------------------
 
     @app.post("/api/login")
@@ -265,9 +282,24 @@ def create_app(pipeline: Pipeline, dedupe_seconds: int = 900, max_concurrent: in
             return {"username": "anonymous", "role": "admin", "auth": False}
         return {"username": user.username, "role": user.role, "source": user.source, "auth": True}
 
-    @app.post("/webhook/alertmanager", status_code=202)
-    async def webhook(payload: AlertmanagerPayload) -> dict[str, Any]:
-        return ingest(payload.alerts)
+    @app.post("/webhook/{source}", status_code=202)
+    async def webhook(source: str, request: Request) -> Any:
+        raw = await request.body()
+        fallback = auth.webhook_ok if auth is not None else None
+        try:
+            got = await inputs.receive(source, raw, request.headers, request.query_params, fallback)
+        except InputError as exc:
+            if exc.status >= 500 or exc.status == 401:
+                log.warning("webhook %s refused: %s", source, exc)
+            return JSONResponse({"detail": str(exc)}, status_code=exc.status)
+        if isinstance(got, dict):  # a handshake (SNS subscription confirmation)
+            audit("input_handshake", "-", input=source, **{k: str(v) for k, v in got.items()})
+            return JSONResponse(got, status_code=200)
+        return {"input": source, **ingest(got)}
+
+    @app.get("/api/inputs")
+    async def api_inputs() -> list[dict[str, Any]]:
+        return inputs.summary()
 
     # UI API ---------------------------------------------------------------------------------
 
@@ -280,6 +312,7 @@ def create_app(pipeline: Pipeline, dedupe_seconds: int = 900, max_concurrent: in
             "environment": s.environment.model_dump(),
             "alert_source": {"mode": s.alert_source.mode, "namespaces": s.alert_source.namespaces,
                              **({"poll": poll_state} if poller is not None else {})},
+            "inputs": inputs.summary(),
             "local_models": [{"name": c.name, "model": c.model, "provider": getattr(c, "provider", "openai")}
                              for c in pipeline.llms],
             "cloud": {"enabled": cloud is not None, "provider": s.cloud.provider,

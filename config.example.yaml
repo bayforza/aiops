@@ -20,6 +20,15 @@ alert_source:
   severities: []
   include_silenced: false
   # auth: {ca_file: ..., token_env: ..., username: ..., password_env: ..., headers: {}}
+# Several alert sources (docs/inputs.md). When set, alert_source above is ignored.
+# inputs:
+#   - {name: alertmanager, kind: alertmanager}
+#   - {name: grafana, kind: grafana, token_env: AIOPS_GRAFANA_TOKEN}
+#   - {name: pagerduty, kind: pagerduty, signing_secret_env: AIOPS_PD_SIGNING_SECRET}
+#   - {name: zabbix, kind: zabbix, mode: poll, url: https://zabbix.example.local, auth: {token_env: AIOPS_ZBX_TOKEN}}
+#   - name: custom-tool
+#     kind: generic
+#     mapping: {alertname: $.title, status: $.state, severity: $.priority, id: $.key}
 
 llm:
   enabled: true

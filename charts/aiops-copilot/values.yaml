@@ -22,7 +22,33 @@ config:
     host: 0.0.0.0
     port: 8080
   alert_source:
-    mode: webhook           # Alertmanager posts to http://<release>.<namespace>.svc:8080/webhook/alertmanager
+    mode: webhook           # used only while `inputs` is empty: one Alertmanager source
+  # Alert sources (docs/inputs.md). Each push input gets its own URL, http://<release>.<namespace>.svc:8080
+  # /webhook/<name>, its own token and its own adapter; poll inputs read the tool's API. Empty = a single
+  # Alertmanager source as described by alert_source above (POST /webhook/alertmanager).
+  # Kinds: alertmanager, grafana, pagerduty, opsgenie, datadog, dynatrace, splunk, zabbix, elasticsearch,
+  # opensearch, azure_monitor, cloudwatch, gcp_monitoring, generic (JSONPath mapping), email (IMAP).
+  # Secrets are named by *_env and come from `secrets` below.
+  inputs: []
+  #  - {name: alertmanager, kind: alertmanager}
+  #  - {name: grafana, kind: grafana, token_env: AIOPS_GRAFANA_TOKEN}
+  #  - {name: pagerduty, kind: pagerduty, signing_secret_env: AIOPS_PD_SIGNING_SECRET}
+  #  - {name: dynatrace, kind: dynatrace, mode: poll, url: https://abc123.live.dynatrace.com,
+  #     auth: {token_env: AIOPS_DT_TOKEN}, interval_s: 60}
+  #  - {name: zabbix, kind: zabbix, mode: poll, url: https://zabbix.example.local, auth: {token_env: AIOPS_ZBX_TOKEN}}
+  #  - {name: aws, kind: cloudwatch, token_env: AIOPS_SNS_TOKEN}      # SNS: ...?token=<value>
+  #  - name: legacy-mail
+  #    kind: email
+  #    imap: {host: mail.example.local, username: aiops-alerts, password_env: AIOPS_IMAP_PASSWORD}
+  #    rules:
+  #      - subject: '^\[(?P<severity>\w+)\] (?P<alertname>.+) on (?P<host>\S+)$'
+  #        resolved_subject: '^\[RECOVERY\] (?P<alertname>.+) on (?P<host>\S+)$'
+  #  - name: custom-tool
+  #    kind: generic
+  #    token_env: AIOPS_CUSTOM_TOKEN
+  #    mapping: {alertname: $.event.title, status: $.event.state, severity: $.event.priority,
+  #              namespace: $.event.tags.namespace, id: $.event.key}
+  #    resolved_values: [ok, cleared]
   kubernetes:
     enabled: true
     in_cluster: true
@@ -65,7 +91,8 @@ secrets:
   values: {}
   #  AIOPS_SESSION_SECRET: change-me-to-a-long-random-string
   #  AIOPS_LDAP_BIND_PASSWORD: ...
-  #  AIOPS_WEBHOOK_TOKEN: ...
+  #  AIOPS_WEBHOOK_TOKEN: ...          # shared token for inputs without their own token_env
+  #  AIOPS_PD_SIGNING_SECRET / AIOPS_GRAFANA_TOKEN / AIOPS_DT_TOKEN / AIOPS_IMAP_PASSWORD ...  # inputs
   #  AIOPS_CLOUD_API_KEY: ...          # only with cloud.enabled
   #  AIOPS_HOLMES_API_KEY: ...         # HolmesGPT's API key (its chart generates one)
   #  AIOPS_VMWARE_PASSWORD / AIOPS_NUTANIX_PASSWORD / GITHUB_TOKEN ...
@@ -113,6 +140,9 @@ networkPolicy:
   # Namespaces allowed to reach the copilot besides its own (Alertmanager's namespace for the webhook,
   # the ingress controller's namespace for the UI).
   allowNamespaces: [monitoring]
+  # Address ranges allowed to reach it directly, e.g. a Zabbix server or a mail relay outside the cluster.
+  # SaaS tools (PagerDuty, Datadog, Dynatrace, ...) normally come in through the ingress instead.
+  allowCIDRs: []
 
 resources:
   requests: {cpu: 100m, memory: 256Mi}

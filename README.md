@@ -16,7 +16,7 @@ and the next time the same problem appears it answers **from memory, without ask
 asked rarely, only with anonymised data, and only if you allow it; the local model is asked less and less.
 
 ```
-Alertmanager ─▶ grouping (one problem = one incident, storms folded)
+Alert inputs ─▶ grouping (one problem = one incident, storms folded)
                    │
                    ▼
           collectors (read-only) ─▶ rules + Drain3 ─▶ memory hit? ──yes──▶ verified root cause + fix (no model)
@@ -51,8 +51,8 @@ Alertmanager ─▶ grouping (one problem = one incident, storms folded)
   the audit timeline, and acknowledge / resolve.
 - **Rating:** operators mark the root cause and the fix as correct, partly correct or wrong and can write what
   the real cause was. Accuracy per model is computed from these ratings.
-- **Alerts:** everything Alertmanager sent, including duplicates and resolved notifications; a resolved
-  notification closes its incident.
+- **Alerts:** the inputs with their counters and last error, and everything they received, including
+  duplicates and resolved notifications; a resolved notification closes its incident.
 - **Models:** the configured local models and cloud model, success rate, p50/p95 latency and token usage.
 
 Try it without a cluster: `make demo-ui` runs the recorded incidents into `out/aiops.db`, then `make run`.
@@ -68,7 +68,9 @@ helm upgrade --install aiops-copilot charts/aiops-copilot -n aiops --create-name
 The chart brings the copilot (read-only ClusterRole, NetworkPolicy, non-root), Ollama with the model pulled
 for you (GPU optional), and optionally PostgreSQL with pgvector. Login with local users or LDAP / Active
 Directory groups. Guide: [docs/helm.md](docs/helm.md). HolmesGPT next to it: [docs/holmesgpt.md](docs/holmesgpt.md).
-All sources and their least-privilege accounts: [docs/sources.md](docs/sources.md).
+All sources and their least-privilege accounts: [docs/sources.md](docs/sources.md). Alert inputs (Alertmanager,
+Grafana, PagerDuty, Opsgenie, Datadog, Dynatrace, Splunk, Zabbix, Elastic, OpenSearch, Azure, AWS, GCP, e-mail,
+generic JSON): [docs/inputs.md](docs/inputs.md).
 
 ## What makes it different
 
@@ -237,7 +239,7 @@ The model writes `root_cause` in the language set by `llm.language` (default `en
 | `runbooks/` | Approved fixes (the model only picks from these) |
 | `gitops/apps/` | Demo applications and failure scenarios |
 | `environments/` | `base.yaml` + one file per environment (`mac.yaml` lab, `ops.example.yaml` live) |
-| `src/aiops_copilot/alertsource.py` | Pull mode: active alerts from the Alertmanager API |
+| `src/aiops_copilot/inputs/` | Alert inputs: webhook adapters per tool, pollers, e-mail, generic mapping |
 | `src/aiops_copilot/doctor.py` | Environment preflight, read-only proof via SelfSubjectAccessReview |
 | `deploy/` | kind and monitoring stack values; `deploy/ops/` read-only RBAC for a live cluster |
 | `scripts/ops/ops.ps1` | Windows: RBAC, read-only kubeconfig, port-forwards, doctor, run |
