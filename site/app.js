@@ -3,6 +3,8 @@
   "use strict";
   const SVG = "http://www.w3.org/2000/svg";
   const { NODES, REGIONS, EDGES, LESSONS, KPI_LABELS } = window.ACADEMY;
+  const ALIAS = window.ACADEMY.ALIAS || {};
+  const R = (id) => ALIAS[id] || id; // lesson ids that were merged into another box
   const COLORS = {
     alert: "var(--c-alert)", data: "var(--c-data)", ai: "var(--c-ai)", mem: "var(--c-mem)",
     ok: "var(--c-ok)", bad: "var(--c-bad)", cloud: "var(--c-cloud)", ui: "var(--accent)",
@@ -54,6 +56,10 @@
     const ico = el("text", { class: "ico", x: 12, y: 33 }, g); ico.textContent = n.ico;
     const t = el("text", { class: "t", x: 38, y: 24 }, g); t.textContent = n.t;
     const s = el("text", { class: "s", x: 38, y: 40 }, g); s.textContent = n.s;
+    if (n.no) {
+      el("circle", { class: "no", cx: 0, cy: 0, r: 10 }, g);
+      const no = el("text", { class: "no", x: 0, y: 4, "text-anchor": "middle" }, g); no.textContent = n.no;
+    }
 
     const title = el("title", {}, g); title.textContent = n.d || `${n.t}: ${n.s}`;
     nodeEls[id] = g;
@@ -141,13 +147,17 @@
     log.scrollTop = log.scrollHeight;
 
     // topology
-    const on = new Set(st.on || []);
-    (st.flows || []).forEach(([a, b]) => { on.add(a); on.add(b); });
+    const on = new Set((st.on || []).map(R));
+    const flows = (st.flows || []).map(([a, b, ...rest]) => [R(a), R(b), ...rest]);
+    flows.forEach(([a, b]) => { on.add(a); on.add(b); });
+    const pulse = (st.pulse || []).map(R);
+    const glows = {};
+    for (const [id, c] of Object.entries(st.glow || {})) glows[R(id)] = c;
     stage.classList.toggle("dim", on.size > 0);
     for (const [id, g] of Object.entries(nodeEls)) {
       g.classList.toggle("on", on.has(id));
-      g.classList.toggle("pulse", (st.pulse || []).includes(id));
-      const glow = (st.glow && st.glow[id]) || null;
+      g.classList.toggle("pulse", pulse.includes(id));
+      const glow = glows[id] || null;
       g.style.setProperty("--glow", glow ? RAW[glow] : RAW.ui);
     }
     for (const [key, p] of Object.entries(edgeEls)) {
@@ -156,8 +166,9 @@
     }
     gFlows.innerHTML = ""; gPackets.innerHTML = ""; gLabels.innerHTML = ""; gBadges.innerHTML = "";
     packets = [];
-    (st.flows || []).forEach(([a, b, color = "data", label], fi) => {
+    flows.forEach(([a, b, color = "data", label], fi) => {
       if (!NODES[a] || !NODES[b]) { console.warn("unknown node in flow", a, b); return; }
+      if (a === b) return; // both ends merged into one box
       const raw = RAW[color] || color;
       const p = el("path", { d: pathD(a, b), fill: "none", stroke: raw, "stroke-width": 2.2,
         "stroke-opacity": 0.55, "stroke-dasharray": color === "cloud" ? "6 5" : "" }, gFlows);
@@ -178,7 +189,7 @@
       }
     });
     for (const [id, [text, color = "mem"]] of Object.entries(st.badges || {})) {
-      const n = NODES[id]; if (!n) continue;
+      const n = NODES[R(id)]; if (!n) continue;
       const w = text.length * 6.6 + 14;
       const g = el("g", { class: "badge" }, gBadges);
       el("rect", { x: n.x + NW / 2 - w + 8, y: n.y - NH / 2 - 12, width: w, height: 19, fill: RAW[color] || color }, g);
