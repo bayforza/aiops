@@ -367,7 +367,7 @@ async function viewKnowledge() {
 
 // ---------- alerts ----------
 async function viewAlerts() {
-  const [rows, inputs] = [await api("/api/alerts"), await api("/api/inputs")];
+  const [rows, inputs, channels] = [await api("/api/alerts"), await api("/api/inputs"), await api("/api/notifications")];
   const source = location.hash.split("?source=")[1] || "";
   const shown = source ? rows.filter((r) => r.labels.aiops_source === decodeURIComponent(source)) : rows;
   const hidden = ["alertname", "severity", "aiops_source", "aiops_source_kind"];
@@ -380,6 +380,13 @@ async function viewAlerts() {
         <td>${x.last_ok ? when(x.last_ok) : '<span class="muted">–</span>'}</td>
         <td>${x.last_error ? `<span style="color:var(--bad)">${esc(x.last_error)}</span>` : '<span class="muted">–</span>'}</td></tr>`).join("")}
     </tbody></table>${source ? `<p class="muted">Showing alerts from ${esc(decodeURIComponent(source))} only. <a href="#/alerts">Show all</a></p>` : ""}</div>
+    <div class="card tablewrap"><h2>Notification channels</h2>${channels.length ? `<table><thead><tr><th>Name</th><th>Kind</th><th>Events</th><th class="num">Sent</th><th class="num">Failed</th><th>Last OK</th><th>Last error</th><th></th></tr></thead><tbody>
+      ${channels.map((c) => `<tr><td>${esc(c.name)}</td><td><span class="chip">${esc(c.kind)}</span></td>
+        <td>${c.events.map((e) => `<span class="chip">${esc(e)}</span>`).join("")}</td><td class="num">${c.sent}</td><td class="num">${c.failed}</td>
+        <td>${c.last_ok ? when(c.last_ok) : '<span class="muted">–</span>'}</td>
+        <td>${c.last_error ? `<span style="color:var(--bad)">${esc(c.last_error)}</span>` : '<span class="muted">–</span>'}</td>
+        <td><button class="btn" data-test="${esc(c.name)}">Send test</button></td></tr>`).join("")}
+    </tbody></table>` : '<div class="empty">No notification channel configured: incidents are only logged (config.notifications, docs/notifications.md).</div>'}</div>
     <div class="card tablewrap">${shown.length ? `<table><thead><tr><th>Received</th><th>Source</th><th>Alert</th><th>Severity</th><th>State</th><th>What happened</th><th>Labels</th><th>Incident</th></tr></thead><tbody>
       ${shown.map((r) => `<tr>
         <td>${when(r.received_at)}</td><td>${r.labels.aiops_source ? `<span class="chip">${esc(r.labels.aiops_source)}</span>` : '<span class="muted">–</span>'}</td>
@@ -391,6 +398,14 @@ async function viewAlerts() {
         <td>${r.incident_id ? `<a href="#/incident/${esc(r.incident_id)}" class="mono">${esc(r.incident_id)}</a>` : "–"}</td>
       </tr>`).join("")}
     </tbody></table>` : '<div class="empty">No alerts received yet.</div>'}</div>`;
+  document.querySelectorAll("[data-test]").forEach((b) => b.onclick = async () => {
+    b.disabled = true;
+    try {
+      const r = await api(`/api/notifications/${encodeURIComponent(b.dataset.test)}/test`, { method: "POST" });
+      toast(r.status === "sent" ? `Test sent to ${r.channel}` : `Failed: ${r.detail}`);
+    } catch (err) { toast(`Failed: ${err.message}`); }
+    viewAlerts();
+  });
 }
 
 // ---------- models ----------

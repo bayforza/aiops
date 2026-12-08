@@ -1,0 +1,319 @@
+"""The notification channels. Each turns a Message into its tool's API call and raises on failure."""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import smtplib
+import ssl
+from email.message import EmailMessage
+from typing import Any
+
+import httpx
+
+from ..config import NotificationConfig
+from ..httpclient import build_client
+from ..inputs.base import LOOP_LABEL
+from .message import Message, fill
+
+
+class NotificationError(Exception):
+    pass
+
+
+def _env(name: str | None, what: str) -> str:
+    if not name:
+        raise NotificationError(f"{what} is not configured")
+    value = os.environ.get(name)
+    if not value:
+        raise NotificationError(f"{what}: environment variable {name} is not set")
+    return value
+
+
+def _check(resp: httpx.Response) -> httpx.Response:
+    if resp.status_code >= 400:
+        raise NotificationError(f"HTTP {resp.status_code}: {resp.text[:300]}")
+    return resp
+
+
+class Channel:
+    # Events a channel gets when its config does not list any.
+    DEFAULT_EVENTS = ["incident.opened", "incident.resolved", "action.awaiting_approval", "action.failed",
+                      "verification.failed"]
+
+    def __init__(self, cfg: NotificationConfig, client: httpx.AsyncClient):
+        self.cfg = cfg
+        self.client = client
+
+    @property
+    def events(self) -> list[str]:
+        return self.cfg.events if "events" in self.cfg.model_fields_set else self.DEFAULT_EVENTS
+
+    def endpoint(self, default: str | None = None) -> str:
+        if self.cfg.url_env:
+            return _env(self.cfg.url_env, f"{self.cfg.name} URL")
+        if self.cfg.url:
+            return self.cfg.url
+        if default:
+            return default
+        raise NotificationError(f"{self.cfg.name}: set url or url_env")
+
+    def secrets(self) -> list[str]:
+        """Environment variables the channel needs (doctor)."""
+        return [e for e in (self.cfg.url_env, self.cfg.token_env) if e]
+
+    async def send(self, msg: Message) -> None:
+        raise NotImplementedError
+
+
+def _plain(msg: Message) -> str:
+    out = [msg.text]
+    out.append(" · ".join(f"{k}: {v}" for k, v in msg.facts))
+    if msg.url:
+        out.append(msg.url)
+    return "\n".join(x for x in out if x)
+
+
+class SlackChannel(Channel):
+    """Incoming webhook (url / url_env) or a bot token (token_env + channel, chat.postMessage)."""
+
+    def payload(self, msg: Message) -> dict[str, Any]:
+        icon = {"critical": ":red_circle:", "warning": ":large_orange_circle:", "info": ":large_blue_circle:"}
+        head = ":white_check_mark:" if msg.resolved else icon.get(msg.severity, "")
+        blocks: list[dict[str, Any]] = [
+            {"type": "section", "text": {"type": "mrkdwn", "text": f"{head} *{msg.title}*\n{msg.text}"[:3000]}},
+            {"type": "context", "elements": [
+                {"type": "mrkdwn", "text": " · ".join(f"{k}: {v}" for k, v in msg.facts)}]},
+        ]
+        if msg.url:
+            blocks.append({"type": "actions", "elements": [
+                {"type": "button", "text": {"type": "plain_text", "text": "Open in AIOps Copilot"}, "url": msg.url}]})
+        return {"text": f"{msg.title}\n{_plain(msg)}", "blocks": blocks}
+
+    async def send(self, msg: Message) -> None:
+        body = self.payload(msg)
+        if self.cfg.token_env:
+            if not self.cfg.channel:
+                raise NotificationError(f"{self.cfg.name}: a bot token needs `channel`")
+            token = _env(self.cfg.token_env, "slack bot token")
+            resp = _check(await self.client.post(self.endpoint("https://slack.com/api/chat.postMessage"),
+                                                 json={"channel": self.cfg.channel, **body},
+                                                 headers={"Authorization": f"Bearer {token}"}))
+            data = resp.json()
+            if not data.get("ok"):
+                raise NotificationError(f"slack: {data.get('error', 'not ok')}")
+            return
+        _check(await self.client.post(self.endpoint(), json=body))
+
+
+class TeamsChannel(Channel):
+    """A Teams Workflows webhook ("Post to a channel when a webhook request is received") with an Adaptive
+    Card. Office 365 connectors (the old incoming webhooks) were retired; use a Workflows URL."""
+
+    def payload(self, msg: Message) -> dict[str, Any]:
+        color = "good" if msg.resolved else {"critical": "attention", "warning": "warning"}.get(msg.severity,
+                                                                                                "accent")
+        card: dict[str, Any] = {
+            "type": "AdaptiveCard", "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+            "version": "1.4",
+            "body": [
+                {"type": "TextBlock", "text": msg.title, "weight": "bolder", "size": "medium", "wrap": True,
+                 "color": color},
+                {"type": "TextBlock", "text": msg.text.replace("\n", "\n\n"), "wrap": True},
+                {"type": "FactSet", "facts": [{"title": k, "value": v} for k, v in msg.facts]},
+            ],
+        }
+        if msg.url:
+            card["actions"] = [{"type": "Action.OpenUrl", "title": "Open in AIOps Copilot", "url": msg.url}]
+        return {"type": "message", "attachments": [
+            {"contentType": "application/vnd.microsoft.card.adaptive", "contentUrl": None, "content": card}]}
+
+    async def send(self, msg: Message) -> None:
+        _check(await self.client.post(self.endpoint(), json=self.payload(msg)))
+
+
+class EmailChannel(Channel):
+    """Plain-text mail through an SMTP relay."""
+
+    def secrets(self) -> list[str]:
+        return [self.cfg.smtp.password_env] if self.cfg.smtp.password_env else []
+
+    def build(self, msg: Message) -> EmailMessage:
+        m = EmailMessage()
+        m["Subject"] = f"[AIOps {msg.severity}] {msg.title}"
+        m["From"] = self.cfg.smtp.from_
+        m["To"] = ", ".join(self.cfg.smtp.to)
+        m["X-AIOps-Copilot"] = "true"  # loop guard for mailboxes that are also an email input
+        m["X-AIOps-Event"] = msg.event
+        m.set_content(_plain(msg) + "\n")
+        return m
+
+    def _deliver(self, m: EmailMessage) -> None:
+        c = self.cfg.smtp
+        password = _env(c.password_env, "smtp password") if c.password_env else None
+        if c.ssl:
+            server: smtplib.SMTP = smtplib.SMTP_SSL(c.host, c.port, timeout=20,
+                                                   context=ssl.create_default_context())
+        else:
+            server = smtplib.SMTP(c.host, c.port, timeout=20)
+        with server:
+            if c.starttls and not c.ssl:
+                server.starttls(context=ssl.create_default_context())
+            if c.username:
+                server.login(c.username, password or "")
+            server.send_message(m)
+
+    async def send(self, msg: Message) -> None:
+        if not self.cfg.smtp.to:
+            raise NotificationError(f"{self.cfg.name}: smtp.to is empty")
+        try:
+            await asyncio.to_thread(self._deliver, self.build(msg))
+        except (OSError, smtplib.SMTPException) as exc:
+            raise NotificationError(f"smtp: {exc}") from exc
+
+
+class GrafanaIrmChannel(Channel):
+    """Grafana IRM (Grafana Cloud OnCall) "Formatted webhook" integration: url_env holds its URL. The same
+    alert_uid opens and resolves one alert group."""
+
+    DEFAULT_EVENTS = ["incident.opened", "incident.resolved"]
+
+    def payload(self, msg: Message) -> dict[str, Any]:
+        uid = msg.dedup_key if msg.event.startswith("incident.") else f"{msg.dedup_key}:{msg.event}"
+        return {"alert_uid": uid, "title": msg.title, "state": "ok" if msg.resolved else "alerting",
+                "message": _plain(msg), "link_to_upstream_details": msg.url, "image_url": None,
+                "labels": {LOOP_LABEL: "true", "severity": msg.severity}}
+
+    async def send(self, msg: Message) -> None:
+        # Integrations that require a token take a service account token (alert-groups:write).
+        headers = {"Authorization": _env(self.cfg.token_env, "grafana IRM token")} if self.cfg.token_env else {}
+        _check(await self.client.post(self.endpoint(), json=self.payload(msg), headers=headers))
+
+
+class PagerDutyChannel(Channel):
+    """PagerDuty Events API v2: token_env holds the integration (routing) key."""
+
+    DEFAULT_EVENTS = ["incident.opened", "incident.resolved"]
+
+    def secrets(self) -> list[str]:
+        return [self.cfg.token_env or "(token_env not set)"]
+
+    def payload(self, msg: Message, key: str) -> dict[str, Any]:
+        dedup = msg.dedup_key if msg.event.startswith("incident.") else f"{msg.dedup_key}:{msg.event}"
+        if msg.resolved:
+            return {"routing_key": key, "event_action": "resolve", "dedup_key": dedup}
+        inc = msg.context.get("incident") or {}
+        target = inc.get("target") or {}
+        body: dict[str, Any] = {
+            "routing_key": key, "event_action": "trigger", "dedup_key": dedup,
+            "payload": {"summary": msg.title[:1024], "source": "aiops-copilot", "severity": msg.severity,
+                        "component": target.get("workload") or target.get("pod") or target.get("host"),
+                        "group": target.get("namespace"),
+                        "class": (inc.get("analysis") or {}).get("category"),
+                        "custom_details": {"text": msg.text, **dict(msg.facts), LOOP_LABEL: "true"}},
+            "client": "AIOps Copilot",
+        }
+        if msg.url:
+            body["client_url"] = msg.url
+            body["links"] = [{"href": msg.url, "text": "Incident in AIOps Copilot"}]
+        return body
+
+    async def send(self, msg: Message) -> None:
+        key = _env(self.cfg.token_env, "pagerduty routing key")
+        _check(await self.client.post(self.endpoint("https://events.pagerduty.com/v2/enqueue"),
+                                      json=self.payload(msg, key)))
+
+
+class OpsgenieChannel(Channel):
+    """Opsgenie Alert API (GenieKey), or Jira Service Management Ops alerts when url is
+    https://api.atlassian.com/jsm/ops/api/<cloudId> (basic auth: auth.username + the API token)."""
+
+    DEFAULT_EVENTS = ["incident.opened", "incident.resolved"]
+    PRIORITY = {"critical": "P1", "warning": "P3", "info": "P5"}
+
+    def secrets(self) -> list[str]:
+        return [self.cfg.token_env or "(token_env not set)"]
+
+    def _base(self) -> tuple[str, dict[str, str], httpx.BasicAuth | None]:
+        key = _env(self.cfg.token_env, "opsgenie/JSM API key")
+        url = self.endpoint("https://api.opsgenie.com").rstrip("/")
+        if "/jsm/ops/" in url:
+            return f"{url}/v1/alerts", {}, httpx.BasicAuth(self.cfg.auth.username or "", key)
+        return f"{url}/v2/alerts", {"Authorization": f"GenieKey {key}"}, None
+
+    async def send(self, msg: Message) -> None:
+        base, headers, auth = self._base()
+        alias = msg.dedup_key if msg.event.startswith("incident.") else f"{msg.dedup_key}:{msg.event}"
+        if msg.resolved:
+            params = {"identifierType": "alias"}
+            ident = alias
+            if auth is not None:
+                # JSM Ops acts on alert ids only: look the open alert up by its alias first.
+                resp = _check(await self.client.get(base, params={"query": f'alias:"{alias}" AND status:open'},
+                                                    auth=auth))
+                data = resp.json()
+                rows = (data.get("values") or data.get("data") or []) if isinstance(data, dict) else []
+                if not rows:
+                    return  # already closed (or never opened)
+                ident, params = rows[0]["id"], {}
+            _check(await self.client.post(f"{base}/{ident}/close", params=params,
+                                          json={"source": "aiops-copilot", "note": msg.title},
+                                          headers=headers, auth=auth))
+            return
+        inc = msg.context.get("incident") or {}
+        target = inc.get("target") or {}
+        body = {"message": msg.title[:130], "alias": alias, "description": _plain(msg)[:15000],
+                "priority": self.PRIORITY.get(msg.severity, "P3"), "source": "aiops-copilot",
+                "entity": target.get("workload") or target.get("pod") or target.get("host"),
+                "tags": [LOOP_LABEL, f"severity:{msg.severity}"]
+                + ([f"namespace:{target['namespace']}"] if target.get("namespace") else []),
+                "details": {**dict(msg.facts), LOOP_LABEL: "true"}}
+        _check(await self.client.post(base, json=body, headers=headers, auth=auth))
+
+
+class WebhookChannel(Channel):
+    """Any HTTP endpoint: a flat JSON body by default, or `template` with {{ path }} placeholders."""
+
+    def __init__(self, cfg: NotificationConfig, client: httpx.AsyncClient):
+        super().__init__(cfg, client)
+        self._own: httpx.AsyncClient | None = None
+
+    def secrets(self) -> list[str]:
+        a = self.cfg.auth
+        return [e for e in (self.cfg.url_env, a.token_env, a.password_env) if e]
+
+    def _client(self) -> httpx.AsyncClient:
+        a = self.cfg.auth
+        if not (a.token_env or a.username or a.headers or a.ca_file):
+            return self.client
+        if self._own is None:
+            try:
+                self._own = build_client(a, timeout=10)
+            except RuntimeError as exc:
+                raise NotificationError(str(exc)) from exc
+        return self._own
+
+    def payload(self, msg: Message) -> Any:
+        if self.cfg.template is not None:
+            return fill(self.cfg.template, msg.context)
+        inc = msg.context.get("incident") or {}
+        target = inc.get("target") or {}
+        analysis = inc.get("analysis") or {}
+        return {
+            LOOP_LABEL: "true", "event": msg.event, "alertname": (msg.context.get("alert") or {}).get(
+                "labels", {}).get("alertname"),
+            "status": msg.status, "severity": msg.severity, "title": msg.title, "text": msg.text,
+            "namespace": target.get("namespace"), "workload": target.get("workload"),
+            "category": analysis.get("category"), "confidence": analysis.get("confidence"),
+            "root_cause": analysis.get("root_cause"), "incident_id": inc.get("id"), "url": msg.url,
+            "dedup_key": msg.dedup_key,
+        }
+
+    async def send(self, msg: Message) -> None:
+        _check(await self._client().post(self.endpoint(), json=self.payload(msg)))
+
+
+CHANNELS: dict[str, type[Channel]] = {
+    "slack": SlackChannel, "teams": TeamsChannel, "email": EmailChannel, "grafana_irm": GrafanaIrmChannel,
+    "pagerduty": PagerDutyChannel, "opsgenie": OpsgenieChannel, "webhook": WebhookChannel,
+}

@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class LLMConfig(BaseModel):
@@ -280,7 +280,86 @@ class InvestigationConfig(BaseModel):
 
 
 class NotifyConfig(BaseModel):
+    # Older single-channel setting: a Slack-compatible incoming webhook. Used only while `notifications`
+    # is empty, as one slack channel that gets every incident (docs/notifications.md).
     webhook_url: str | None = None
+    # The copilot UI as people reach it (ingress URL); notifications link to the incident when set.
+    ui_url: str | None = None
+
+
+# --- Notification channels (docs/notifications.md, docs/adr/0007-integrations.md) ---
+
+NOTIFY_KINDS = ("slack", "teams", "email", "grafana_irm", "pagerduty", "opsgenie", "webhook")
+NOTIFY_EVENTS = (
+    "incident.opened", "incident.resolved",
+    "action.awaiting_approval", "action.succeeded", "action.failed",
+    "verification.worked", "verification.failed",
+)
+
+
+class SmtpConfig(BaseModel):
+    """SMTP relay for the email channel."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    host: str = "localhost"
+    port: int = 587
+    starttls: bool = True  # STARTTLS on a plain connection (port 587)
+    ssl: bool = False  # implicit TLS (port 465)
+    username: str | None = None
+    password_env: str | None = None
+    from_: str = Field("aiops-copilot@localhost", alias="from")
+    to: list[str] = Field(default_factory=list)
+
+
+class NotificationConfig(BaseModel):
+    """One notification channel: where it goes, which events it gets, and for which incidents."""
+
+    name: str
+    kind: str
+    enabled: bool = True
+    events: list[str] = Field(default_factory=lambda: list(NOTIFY_EVENTS))
+    # Endpoint. Where the URL itself is the secret (Slack and Teams incoming webhooks, the Grafana IRM
+    # integration URL) put it in an environment variable and name it in url_env.
+    url: str | None = None
+    url_env: str | None = None
+    # Slack bot token (chat.postMessage), PagerDuty routing key, Opsgenie / JSM API key.
+    token_env: str | None = None
+    channel: str | None = None  # slack with token_env: the channel to post to
+    smtp: SmtpConfig = Field(default_factory=SmtpConfig)  # email
+    auth: HttpAuth = Field(default_factory=HttpAuth)  # webhook: CA, bearer token, basic auth, headers
+    # webhook: the JSON body, with {{ path }} placeholders (docs/notifications.md); unset = the default body.
+    template: Any = None
+    # Filters: empty = everything. severity is critical|warning|info after input normalisation.
+    severities: list[str] = Field(default_factory=list)
+    namespaces: list[str] = Field(default_factory=list)
+    sources: list[str] = Field(default_factory=list)  # input names (aiops_source)
+    categories: list[str] = Field(default_factory=list)  # RCA categories, e.g. oom, bad_deploy
+    min_confidence: float = 0.0  # incident.opened only: skip analyses below this confidence
+
+    @field_validator("name")
+    @classmethod
+    def _name(cls, v: str) -> str:
+        import re  # noqa: PLC0415
+
+        if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,62}", v):
+            raise ValueError(f"notification name {v!r}: lowercase letters, digits, - and _")
+        return v
+
+    @field_validator("kind")
+    @classmethod
+    def _kind(cls, v: str) -> str:
+        if v not in NOTIFY_KINDS:
+            raise ValueError(f"notification kind {v!r}: one of {', '.join(NOTIFY_KINDS)}")
+        return v
+
+    @field_validator("events")
+    @classmethod
+    def _events(cls, v: list[str]) -> list[str]:
+        bad = [e for e in v if e not in NOTIFY_EVENTS and e != "*"]
+        if bad:
+            raise ValueError(f"notification events {bad}: known events are {', '.join(NOTIFY_EVENTS)}")
+        return list(NOTIFY_EVENTS) if "*" in v else v
 
 
 # --- Sources beyond Kubernetes, Prometheus and Loki (docs/sources.md). All read-only, all off by default. ---
@@ -501,6 +580,8 @@ class Settings(BaseModel):
     policy: PolicyConfig = Field(default_factory=PolicyConfig)
     context: ContextConfig = Field(default_factory=ContextConfig)
     notify: NotifyConfig = Field(default_factory=NotifyConfig)
+    # Notification channels (docs/notifications.md). Empty = notify.webhook_url as one slack channel.
+    notifications: list[NotificationConfig] = Field(default_factory=list)
     signals: SignalsConfig = Field(default_factory=SignalsConfig)
     investigation: InvestigationConfig = Field(default_factory=InvestigationConfig)
     vmware: VMwareConfig = Field(default_factory=VMwareConfig)
@@ -527,6 +608,23 @@ class Settings(BaseModel):
         if dup:
             raise ValueError(f"inputs: duplicate names {dup} (each name is its own /webhook/<name>)")
         return self
+
+    @model_validator(mode="after")
+    def _unique_notifications(self) -> Settings:
+        names = [n.name for n in self.notifications]
+        dup = sorted({n for n in names if names.count(n) > 1})
+        if dup:
+            raise ValueError(f"notifications: duplicate names {dup}")
+        return self
+
+    def effective_notifications(self) -> list[NotificationConfig]:
+        """The configured channels, or one slack channel from notify.webhook_url (older configs)."""
+        if self.notifications:
+            return [n for n in self.notifications if n.enabled]
+        if self.notify.webhook_url:
+            return [NotificationConfig(name="default", kind="slack", url=self.notify.webhook_url,
+                                       events=["incident.opened"])]
+        return []
 
     def effective_inputs(self) -> list[InputConfig]:
         """The configured inputs, or the single Alertmanager source alert_source describes (older configs)."""

@@ -136,6 +136,28 @@ def create_app(pipeline: Pipeline, dedupe_seconds: int = 900, max_concurrent: in
         if pipeline.audit:
             pipeline.audit.append(event, incident_id, **data)
 
+    async def _publish(event: str, inc: Incident, note: str | None) -> None:
+        try:
+            for rec in await pipeline.notifier.publish(event, inc, note=note):
+                audit("notify", inc.id, on=event, status=rec.status, detail=rec.detail)
+        except Exception:  # noqa: BLE001 - a notification never breaks the server
+            log.exception("notification %s for %s failed", event, inc.id)
+
+    def notify(event: str, inc: Incident | None, note: str | None = None) -> None:
+        """Publish an event in the background (docs/notifications.md)."""
+        if inc is None or pipeline.notifier is None:
+            return
+        task = asyncio.create_task(_publish(event, inc, note))
+        tasks.add(task)
+        task.add_done_callback(tasks.discard)
+
+    def resolve(incident_id: str, by: str) -> Incident | None:
+        before = store.get_incident(incident_id)
+        inc = store.set_status(incident_id, "resolved")
+        if inc and before and before.status != "resolved":
+            notify("incident.resolved", inc, note=f"Resolved by {by}.")
+        return inc
+
     async def process(alert: Alert, alert_id: int, received_at, group_id: str | None = None) -> None:
         async with sem:
             try:
@@ -174,7 +196,7 @@ def create_app(pipeline: Pipeline, dedupe_seconds: int = 900, max_concurrent: in
                 store.record_alert(alert, "resolved")
                 group = correlator.resolve(alert)
                 if group is not None and group.incident_id:
-                    inc = store.set_status(group.incident_id, "resolved")
+                    inc = resolve(group.incident_id, "the alert source")
                     if inc:
                         audit("status_changed", inc.id, status="resolved", by="alertmanager",
                               group=group.id, alerts=group.count)
@@ -184,7 +206,7 @@ def create_app(pipeline: Pipeline, dedupe_seconds: int = 900, max_concurrent: in
                         if row["fingerprint"] == alert.fingerprint and row["incident_id"]:
                             inc = store.get_incident(row["incident_id"])
                             if inc and not inc.group_id:
-                                store.set_status(inc.id, "resolved")
+                                resolve(inc.id, "the alert source")
                                 audit("status_changed", inc.id, status="resolved", by="alertmanager")
                             break
                 skipped.append(alert.name)
@@ -216,7 +238,10 @@ def create_app(pipeline: Pipeline, dedupe_seconds: int = 900, max_concurrent: in
         while True:
             try:
                 for inc in await verifier.check_once():
-                    log.info("verification of %s: %s", inc.id, inc.verification.get("status"))
+                    result = inc.verification.get("status")
+                    log.info("verification of %s: %s", inc.id, result)
+                    if result in ("worked", "failed"):
+                        notify(f"verification.{result}", inc)
             except Exception as exc:  # noqa: BLE001 - keep checking
                 log.warning("verification pass failed: %s", exc)
             await asyncio.sleep(pipeline.s.verification.check_interval_s)
@@ -301,6 +326,20 @@ def create_app(pipeline: Pipeline, dedupe_seconds: int = 900, max_concurrent: in
     async def api_inputs() -> list[dict[str, Any]]:
         return inputs.summary()
 
+    @app.get("/api/notifications")
+    async def api_notifications() -> list[dict[str, Any]]:
+        return pipeline.notifier.summary() if pipeline.notifier else []
+
+    @app.post("/api/notifications/{name}/test")
+    async def api_notification_test(name: str, request: Request) -> dict[str, Any]:
+        rec = await pipeline.notifier.test(name) if pipeline.notifier else None
+        if rec is None:
+            raise HTTPException(404, "notification channel not found")
+        user = current_user(request)
+        audit("notification_test", "-", channel=name, status=rec.status, detail=rec.detail,
+              by=user.username if user else "operator")
+        return {"channel": name, "status": rec.status, "detail": rec.detail}
+
     # UI API ---------------------------------------------------------------------------------
 
     @app.get("/api/info")
@@ -313,6 +352,7 @@ def create_app(pipeline: Pipeline, dedupe_seconds: int = 900, max_concurrent: in
             "alert_source": {"mode": s.alert_source.mode, "namespaces": s.alert_source.namespaces,
                              **({"poll": poll_state} if poller is not None else {})},
             "inputs": inputs.summary(),
+            "notifications": pipeline.notifier.summary() if pipeline.notifier else [],
             "local_models": [{"name": c.name, "model": c.model, "provider": getattr(c, "provider", "openai")}
                              for c in pipeline.llms],
             "cloud": {"enabled": cloud is not None, "provider": s.cloud.provider,
@@ -393,9 +433,11 @@ def create_app(pipeline: Pipeline, dedupe_seconds: int = 900, max_concurrent: in
 
     @app.post("/api/incidents/{incident_id}/status")
     async def api_status(incident_id: str, body: StatusIn, request: Request) -> dict[str, Any]:
-        get_or_404(incident_id)
+        before = get_or_404(incident_id)
         inc = store.set_status(incident_id, body.status)
         user = current_user(request)
+        if body.status == "resolved" and before.status != "resolved":
+            notify("incident.resolved", inc, note=f"Resolved by {user.username if user else 'an operator'}.")
         audit("status_changed", incident_id, status=body.status, by=user.username if user else "operator")
         return {"id": incident_id, "status": inc.status}
 

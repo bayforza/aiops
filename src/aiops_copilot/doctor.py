@@ -115,6 +115,23 @@ def _input_check(inp: Any) -> Check:
     return Check(name, True, detail)
 
 
+def _notification_check(cfg: Any) -> Check:
+    """One notification channel: its secrets are set. Nothing is sent (use Test in the UI for that)."""
+    import httpx  # noqa: PLC0415
+
+    from .notify.channels import CHANNELS  # noqa: PLC0415
+
+    ch = CHANNELS[cfg.kind](cfg, httpx.AsyncClient())
+    name = f"notify {cfg.name}"[:22]
+    missing = [e for e in ch.secrets() if e.startswith("(") or not os.environ.get(e)]
+    if cfg.kind in ("slack", "teams", "grafana_irm", "webhook") and not (cfg.url or cfg.url_env or cfg.token_env):
+        missing.append("url or url_env")
+    detail = f"{cfg.kind}, events: {', '.join(ch.events)}"
+    if missing:
+        return Check(name, False, f"{detail}; not set: {', '.join(missing)}", required=False)
+    return Check(name, True, detail, required=False)
+
+
 async def run_checks(s: Settings) -> list[Check]:
     env = s.environment
     checks = [Check("environment", True, f"{env.name} ({env.kind})")]
@@ -133,6 +150,7 @@ async def run_checks(s: Settings) -> list[Check]:
         checks.append(_input_check(inp))
         if inp.mode == "poll" and inp.kind == "alertmanager" and inp.url:
             tasks.append(_http("alertmanager", inp.url, inp.auth, "/api/v2/status", _am_detail))
+    checks.extend(_notification_check(n) for n in s.effective_notifications())
     for c in [s.llm, *s.local_llms]:
         if c.enabled:
             tasks.append(_http(f"llm {c.name or c.model}"[:22], c.base_url, HttpAuth(), "/models",

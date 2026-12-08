@@ -49,6 +49,30 @@ config:
   #    mapping: {alertname: $.event.title, status: $.event.state, severity: $.event.priority,
   #              namespace: $.event.tags.namespace, id: $.event.key}
   #    resolved_values: [ok, cleared]
+  notify:
+    ui_url: ""              # the UI's ingress URL; notifications link to the incident when set
+  # Notification channels (docs/notifications.md). Kinds: slack, teams, email, grafana_irm, pagerduty,
+  # opsgenie (also Jira Service Management Ops), webhook. Events: incident.opened, incident.resolved,
+  # action.awaiting_approval, action.succeeded, action.failed, verification.worked, verification.failed
+  # ("*" = all). Filters: severities, namespaces, sources (input names), categories, min_confidence.
+  # Webhook URLs that act as secrets (Slack, Teams, Grafana IRM) go in `secrets` and are named by url_env.
+  notifications: []
+  #  - {name: ops-slack, kind: slack, url_env: AIOPS_SLACK_WEBHOOK_URL}
+  #  - {name: sre-teams, kind: teams, url_env: AIOPS_TEAMS_WORKFLOW_URL, severities: [critical]}
+  #  - name: oncall
+  #    kind: pagerduty               # or grafana_irm (url_env) / opsgenie (token_env, url for EU or JSM)
+  #    token_env: AIOPS_PD_ROUTING_KEY
+  #    severities: [critical]
+  #  - name: mail
+  #    kind: email
+  #    events: [incident.opened, verification.failed]
+  #    smtp: {host: smtp.example.local, port: 587, username: aiops, password_env: AIOPS_SMTP_PASSWORD,
+  #           from: aiops@example.local, to: [ops@example.local]}
+  #  - name: itsm
+  #    kind: webhook
+  #    url: https://itsm.example.local/api/events
+  #    auth: {token_env: AIOPS_ITSM_TOKEN}
+  #    template: {short_description: "{{ title }}", urgency: "{{ severity }}", details: "{{ text }}"}
   kubernetes:
     enabled: true
     in_cluster: true
@@ -93,6 +117,7 @@ secrets:
   #  AIOPS_LDAP_BIND_PASSWORD: ...
   #  AIOPS_WEBHOOK_TOKEN: ...          # shared token for inputs without their own token_env
   #  AIOPS_PD_SIGNING_SECRET / AIOPS_GRAFANA_TOKEN / AIOPS_DT_TOKEN / AIOPS_IMAP_PASSWORD ...  # inputs
+  #  AIOPS_SLACK_WEBHOOK_URL / AIOPS_TEAMS_WORKFLOW_URL / AIOPS_PD_ROUTING_KEY / AIOPS_SMTP_PASSWORD ...  # notifications
   #  AIOPS_CLOUD_API_KEY: ...          # only with cloud.enabled
   #  AIOPS_HOLMES_API_KEY: ...         # HolmesGPT's API key (its chart generates one)
   #  AIOPS_VMWARE_PASSWORD / AIOPS_NUTANIX_PASSWORD / GITHUB_TOKEN ...
