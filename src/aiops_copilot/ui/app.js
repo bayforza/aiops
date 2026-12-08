@@ -370,6 +370,15 @@ async function viewIncident(id) {
     } catch (err) { toast(`Failed: ${err.message}`); }
     viewIncident(id);
   });
+  // Links from Teams (and other chat cards) open the incident at the rating or the "fix applied" box.
+  const want = (location.hash.split("?do=")[1] || "").split("&")[0];
+  const target = want === "rate" ? document.getElementById("fb") : want === "applied" ? document.getElementById("applied") : null;
+  if (target) {
+    const card = target.closest(".card") || target;
+    card.scrollIntoView({ behavior: "smooth", block: "center" });
+    card.classList.add("flash");
+    if (want === "applied") document.getElementById("appliedNote").focus();
+  }
   const ap = document.getElementById("applied");
   if (ap) ap.onclick = async () => {
     const note = document.getElementById("appliedNote").value || "";

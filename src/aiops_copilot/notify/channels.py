@@ -66,6 +66,15 @@ class Channel:
         raise NotImplementedError
 
 
+# Events whose message carries buttons when the channel is interactive: rating needs an analysis, "fix applied"
+# makes sense until the fix has been applied.
+RATE_EVENTS = {"incident.opened", "incident.resolved", "verification.worked", "verification.failed"}
+APPLIED_EVENTS = {"incident.opened", "action.succeeded"}
+# Slack action_id -> what the button does (server.py /slack/interactions).
+SLACK_ACTIONS = {"aiops_rate_correct": ("rate", "correct"), "aiops_rate_partial": ("rate", "partial"),
+                 "aiops_rate_wrong": ("rate", "wrong"), "aiops_applied": ("applied", None)}
+
+
 def _plain(msg: Message) -> str:
     out = [msg.text]
     out.append(" · ".join(f"{k}: {v}" for k, v in msg.facts))
@@ -85,10 +94,27 @@ class SlackChannel(Channel):
             {"type": "context", "elements": [
                 {"type": "mrkdwn", "text": " · ".join(f"{k}: {v}" for k, v in msg.facts)}]},
         ]
+        buttons: list[dict[str, Any]] = []
+        if self.cfg.interactive and msg.incident_id:
+            def button(action_id: str, text: str, style: str | None = None) -> dict[str, Any]:
+                b = {"type": "button", "action_id": action_id, "value": msg.incident_id,
+                     "text": {"type": "plain_text", "text": text}}
+                return b | ({"style": style} if style else {})
+
+            if msg.event in RATE_EVENTS:
+                buttons += [button("aiops_rate_correct", "Root cause correct", "primary"),
+                            button("aiops_rate_partial", "Partly"), button("aiops_rate_wrong", "Wrong", "danger")]
+            if msg.event in APPLIED_EVENTS:
+                buttons.append(button("aiops_applied", "Fix applied"))
         if msg.url:
-            blocks.append({"type": "actions", "elements": [
-                {"type": "button", "text": {"type": "plain_text", "text": "Open in AIOps Copilot"}, "url": msg.url}]})
+            buttons.append({"type": "button", "action_id": "aiops_open", "text": {"type": "plain_text",
+                            "text": "Open in AIOps Copilot"}, "url": msg.url})
+        if buttons:
+            blocks.append({"type": "actions", "block_id": "aiops", "elements": buttons})
         return {"text": f"{msg.title}\n{_plain(msg)}", "blocks": blocks}
+
+    def secrets(self) -> list[str]:
+        return [*super().secrets(), *([self.cfg.signing_secret_env] if self.cfg.signing_secret_env else [])]
 
     async def send(self, msg: Message) -> None:
         body = self.payload(msg)
@@ -125,6 +151,13 @@ class TeamsChannel(Channel):
         }
         if msg.url:
             card["actions"] = [{"type": "Action.OpenUrl", "title": "Open in AIOps Copilot", "url": msg.url}]
+            # A Workflows webhook cannot take clicks back, so the buttons open the incident at the right box.
+            if self.cfg.interactive and msg.event in RATE_EVENTS:
+                card["actions"].append({"type": "Action.OpenUrl", "title": "Rate the analysis",
+                                        "url": f"{msg.url}?do=rate"})
+            if self.cfg.interactive and msg.event in APPLIED_EVENTS:
+                card["actions"].append({"type": "Action.OpenUrl", "title": "Fix applied",
+                                        "url": f"{msg.url}?do=applied"})
         return {"type": "message", "attachments": [
             {"contentType": "application/vnd.microsoft.card.adaptive", "contentUrl": None, "content": card}]}
 

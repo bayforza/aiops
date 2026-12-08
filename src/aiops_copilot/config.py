@@ -385,6 +385,12 @@ class NotificationConfig(BaseModel):
     sources: list[str] = Field(default_factory=list)  # input names (aiops_source)
     categories: list[str] = Field(default_factory=list)  # RCA categories, e.g. oom, bad_deploy
     min_confidence: float = 0.0  # incident.opened only: skip analyses below this confidence
+    # Buttons in the message (docs/notifications.md#buttons). slack: rate the root cause and mark the fix
+    # applied right in Slack; needs the Slack app's signing secret in signing_secret_env and the app's
+    # Interactivity request URL set to <ui_url>/slack/interactions. teams: links that open the incident with
+    # the rating or the "fix applied" box (a Workflows webhook cannot take button clicks back).
+    interactive: bool = False
+    signing_secret_env: str | None = None
 
     @field_validator("name")
     @classmethod
@@ -409,6 +415,12 @@ class NotificationConfig(BaseModel):
         if bad:
             raise ValueError(f"notification events {bad}: known events are {', '.join(NOTIFY_EVENTS)}")
         return list(NOTIFY_EVENTS) if "*" in v else v
+
+    @model_validator(mode="after")
+    def _interactive(self) -> NotificationConfig:
+        if self.interactive and self.kind == "slack" and not self.signing_secret_env:
+            raise ValueError(f"notification {self.name}: interactive slack buttons need signing_secret_env")
+        return self
 
 
 # --- Sources beyond Kubernetes, Prometheus and Loki (docs/sources.md). All read-only, all off by default. ---
