@@ -31,7 +31,7 @@ from .models import (
     Target,
     utcnow,
 )
-from .notify import Notifier
+from .notify import NotificationHub
 from .preprocess import deterministic_rca, render_context, summarize_logs
 from .providers import InvestigationRequest, Investigator, RuleSignalProvider, SignalProvider, merge_signals
 from .routing import CLOUD, decide, local_only_reason
@@ -130,7 +130,7 @@ def build_remediation(result: RCAResult, runbook: Runbook | None, signals: list[
 class Pipeline:
     def __init__(self, settings: Settings, collectors: list[Collector], runbooks: RunbookStore,
                  llm: LLMClient | None = None, actor: GitOpsActor | None = None,
-                 notifier: Notifier | None = None, audit: AuditLog | None = None,
+                 notifier: NotificationHub | None = None, audit: AuditLog | None = None,
                  cloud_llm: LLMClient | None = None, llms: list | None = None, *,
                  signal_providers: list[SignalProvider] | None = None,
                  escalation: Investigator | list[Investigator] | None = None,
@@ -471,9 +471,12 @@ class Pipeline:
             self._audit("action", incident, kind=record.kind, status=record.status, url=record.url,
                         detail=record.detail)
         if self.notifier:
-            record = await self.notifier.send(incident)
-            incident.actions.append(record)
-            self._audit("notify", incident, status=record.status)
+            # Actions taken during the analysis (the PR above) are part of this message; action.* events
+            # are for actions that run later.
+            for record in await self.notifier.publish("incident.opened", incident):
+                incident.actions.append(record)
+                self._audit("notify", incident, on="incident.opened", status=record.status,
+                            detail=record.detail)
 
     def _save(self, incident: Incident) -> None:
         out = Path(self.s.output_dir) / "incidents"

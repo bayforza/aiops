@@ -70,7 +70,8 @@ for you (GPU optional), and optionally PostgreSQL with pgvector. Login with loca
 Directory groups. Guide: [docs/helm.md](docs/helm.md). HolmesGPT next to it: [docs/holmesgpt.md](docs/holmesgpt.md).
 All sources and their least-privilege accounts: [docs/sources.md](docs/sources.md). Alert inputs (Alertmanager,
 Grafana, PagerDuty, Opsgenie, Datadog, Dynatrace, Splunk, Zabbix, Elastic, OpenSearch, Azure, AWS, GCP, e-mail,
-generic JSON): [docs/inputs.md](docs/inputs.md).
+generic JSON): [docs/inputs.md](docs/inputs.md). Notifications (Slack, Teams, e-mail, Grafana IRM, PagerDuty,
+Opsgenie / JSM, any webhook) by event and filter: [docs/notifications.md](docs/notifications.md).
 
 ## What makes it different
 
@@ -240,6 +241,7 @@ The model writes `root_cause` in the language set by `llm.language` (default `en
 | `gitops/apps/` | Demo applications and failure scenarios |
 | `environments/` | `base.yaml` + one file per environment (`mac.yaml` lab, `ops.example.yaml` live) |
 | `src/aiops_copilot/inputs/` | Alert inputs: webhook adapters per tool, pollers, e-mail, generic mapping |
+| `src/aiops_copilot/notify/` | Notifications: events, message rendering, one channel class per tool |
 | `src/aiops_copilot/doctor.py` | Environment preflight, read-only proof via SelfSubjectAccessReview |
 | `deploy/` | kind and monitoring stack values; `deploy/ops/` read-only RBAC for a live cluster |
 | `scripts/ops/ops.ps1` | Windows: RBAC, read-only kubeconfig, port-forwards, doctor, run |

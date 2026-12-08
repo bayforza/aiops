@@ -24,7 +24,7 @@ from .config import CloudConfig, LLMConfig, Settings
 from .httpclient import build_client
 from .knowledge import KnowledgeBase
 from .llm import ClaudeClient, LLMClient
-from .notify import Notifier
+from .notify import NotificationHub
 from .pipeline import Pipeline
 from .providers import Investigator, RuleSignalProvider, SignalProvider
 from .runbooks import RunbookStore
@@ -72,7 +72,7 @@ def build_pipeline(s: Settings, store=None) -> Pipeline:
         runbooks=RunbookStore.from_dir(s.runbooks_dir),
         llms=llms,
         actor=GitOpsActor(s.gitops, s.output_dir),
-        notifier=Notifier(s.notify.webhook_url),
+        notifier=NotificationHub.from_settings(s),
         audit=AuditLog(s.audit_path),
         cloud_llm=build_cloud_client(s.cloud, s.llm),
         signal_providers=build_signal_providers(s),

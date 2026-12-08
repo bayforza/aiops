@@ -73,7 +73,28 @@ context:
   budget_chars: 6000
 
 notify:
-  webhook_url: null      # Slack-compatible incoming webhook
+  webhook_url: null      # older single channel: a Slack incoming webhook, used only while notifications is empty
+  ui_url: null           # the UI as people reach it; notifications link to the incident
+
+# Notification channels (docs/notifications.md). Each gets the events it lists (default per kind) for the
+# incidents its filters match. Secrets are named by *_env.
+notifications: []
+#  - {name: ops-slack, kind: slack, url_env: AIOPS_SLACK_WEBHOOK_URL}
+#  - {name: ops-slack-bot, kind: slack, token_env: AIOPS_SLACK_BOT_TOKEN, channel: "#ops-alerts"}
+#  - {name: sre-teams, kind: teams, url_env: AIOPS_TEAMS_WORKFLOW_URL, severities: [critical, warning]}
+#  - {name: irm, kind: grafana_irm, url_env: AIOPS_IRM_WEBHOOK_URL}
+#  - {name: pagerduty, kind: pagerduty, token_env: AIOPS_PD_ROUTING_KEY, severities: [critical]}
+#  - {name: opsgenie, kind: opsgenie, token_env: AIOPS_OPSGENIE_KEY, url: https://api.eu.opsgenie.com}
+#  - name: mail
+#    kind: email
+#    events: [incident.opened, verification.failed]
+#    smtp: {host: smtp.example.local, port: 587, username: aiops, password_env: AIOPS_SMTP_PASSWORD,
+#           from: aiops@example.local, to: [ops@example.local]}
+#  - name: itsm
+#    kind: webhook
+#    url: https://itsm.example.local/api/events
+#    auth: {token_env: AIOPS_ITSM_TOKEN}
+#    template: {short_description: "{{ title }}", urgency: "{{ severity }}", details: "{{ text }}"}
 
 # Pluggable engines (docs/adr/0001-hybrid-engines.md, ROADMAP.md).
 signals:

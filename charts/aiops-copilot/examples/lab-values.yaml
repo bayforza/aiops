@@ -18,6 +18,13 @@ config:
     - {name: grafana, kind: grafana}
     # Anything else in the lab: curl a JSON body to /webhook/generic (docs/inputs.md).
     - {name: generic, kind: generic}
+  notify:
+    ui_url: http://localhost:8080   # make lab-ui port-forward
+  notifications:
+    # The lab has no chat tool. This channel posts back to the copilot's own generic input, which drops the
+    # message (loop guard), so the Alerts page shows it as sent and nothing loops. Replace it with slack,
+    # teams, email, ... (docs/notifications.md).
+    - {name: lab-loopback, kind: webhook, url: http://aiops-copilot.aiops.svc:8080/webhook/generic}
   prometheus:
     url: http://kps-kube-prometheus-stack-prometheus.monitoring.svc:9090
   loki:

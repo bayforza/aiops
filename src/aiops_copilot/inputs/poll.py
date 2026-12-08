@@ -230,6 +230,8 @@ class EmailPoller:
     def parse_message(self, msg: email.message.EmailMessage) -> Alert | None:
         subject = str(msg.get("Subject", ""))
         sender = str(msg.get("From", ""))
+        if msg.get("X-AIOps-Copilot"):
+            return None  # the copilot's own email notification (loop guard)
         part = msg.get_body(preferencelist=("plain", "html"))
         body = part.get_content() if part is not None else ""
         for rule, subj_re, body_re, resolved_re in self._compiled:
