@@ -223,7 +223,9 @@ class Pipeline:
             result = await self._analyse(incident, det, candidates, context_text, lookup)
         runbook = self.runbooks.get(result.runbook_id)
         if runbook is None or runbook.category != result.category:
-            runbook = self.runbooks.for_category(result.category)
+            # The best signal match in the category (db-locks for lock waits), then the category default.
+            runbook = next((rb for rb in candidates if rb.category == result.category),
+                           self.runbooks.for_category(result.category))
         result.runbook_id = runbook.id if runbook else None
         result.remediation = build_remediation(result, runbook, incident.signals)
         incident.analysis = result

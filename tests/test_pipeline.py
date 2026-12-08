@@ -199,3 +199,12 @@ def test_cloud_failure_keeps_local_result(settings, runbooks, monkeypatch):
     inc = run_with_cloud(cloud_settings(settings, monkeypatch), runbooks, "latency-no-signal")
     assert inc.analysis.category.value == "unknown"
     assert any("Cloud second opinion failed" in n for n in inc.analysis.notes)
+
+
+def test_fixture_set_is_weighted_towards_rule_gaps():
+    cases = load_fixtures()
+    assert len(cases) >= 30
+    assert len({c["name"] for c in cases}) == len(cases)
+    # Findings and traces reach the rules (FixtureCollector used to drop them).
+    assert any(c.get("context", {}).get("findings") for c in cases)
+    assert any(c.get("context", {}).get("traces") for c in cases)

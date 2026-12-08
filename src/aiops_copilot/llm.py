@@ -21,7 +21,19 @@ the virtualisation layer, databases, the network or the applications on top.
 Rules:
 - Use ONLY the evidence given. Never invent metrics, logs or events.
 - "Detected signals" come from deterministic rules and are reliable facts.
-- Pick exactly one category from: {categories}.
+- Pick exactly one category, the one the evidence directly shows:
+  oom: memory limit or heap exhausted (OOMKilled, OutOfMemoryError).
+  image_pull: the image cannot be pulled.
+  config_error: missing or invalid configuration: env var, ConfigMap, Secret, a config file that fails to parse.
+  bad_deploy: application errors that started with a new version or image (a recent rollout or sync).
+  probe_failure: liveness, readiness or startup probes fail while the application itself runs.
+  disk_full: no space left, disk pressure, eviction for ephemeral storage.
+  dependency: a service the application calls (API, queue, cache, a service name in DNS) is down or unreachable.
+  infrastructure: a node, host, VM or hypervisor problem (NodeNotReady, host disconnected).
+  database: the database itself: too many connections, locks or deadlocks, replication lag, slow queries.
+  network: the network path: a NetworkPolicy, packet loss, DNS servers failing, timeouts after a network change.
+  unknown: the evidence shows none of these, for example only latency or CPU numbers, or a business or data
+  validation error. Prefer unknown with low confidence over a guess.
 - Pick runbook_id only from the candidate runbooks listed, or null if none fits.
 - Write root_cause in {language_name}, at most 3 sentences, plain and specific.
 - evidence: 1-4 short items copied or closely paraphrased from the context.
@@ -34,7 +46,6 @@ _LANGUAGES = {"tr": "Turkish", "en": "English"}
 
 def build_messages(context: str, runbooks: list[Runbook], language: str = "en") -> list[dict[str, str]]:
     system = SYSTEM_PROMPT.format(
-        categories=", ".join(c.value for c in Category),
         language_name=_LANGUAGES.get(language, language),
     )
     if runbooks:

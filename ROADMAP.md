@@ -67,9 +67,23 @@ We do not write new collectors or our own agent for what these already cover.
       runbook as enums; `json_object` fallback
 - [x] Eval: contribution, harm and a confusion matrix against the rules-only baseline
 - [x] ADR 0001
-- [ ] Verify json_schema with Ollama, llama.cpp and vLLM on a real model (`make eval`)
-- [ ] Grow fixtures from 12 to 30, weighted towards cases the rules cannot solve
-- [ ] Eval table for three models: `qwen2.5:7b-instruct`, `qwen2.5:3b-instruct`, one llama or gemma
+- [x] json_schema verified with Ollama on qwen2.5 3b and 7b (every answer parsed); llama.cpp and vLLM still open
+- [x] Fixtures grown from 12 to 30: 11 rule gaps, one case the rules get wrong, findings and traces
+- [x] Category definitions in the prompt, with "prefer unknown over a guess" (measured below)
+- [ ] Third model in the table (one llama or gemma)
+
+Eval on 30 cases, Ollama on an M1 Pro (16 GB), `python -m eval.run_eval` (2026-12-08). Rules alone: 63.3%.
+
+| Model | Prompt | Category | Runbook | Contribution | Harm | Median / max s |
+|---|---|---|---|---|---|---|
+| qwen2.5:3b-instruct | category names only | 70.0% | 66.7% | 5 | 3 | 3.5 / 6.4 |
+| qwen2.5:3b-instruct | with definitions | 80.0% | 73.3% | 5 | 0 | 2.8 / 6.4 |
+| qwen2.5:7b-instruct | category names only | 73.3% | 70.0% | 5 | 2 | 6.1 / 11.7 |
+| qwen2.5:7b-instruct | with definitions | 83.3% | 76.7% | 7 | 1 | 5.1 / 13.8 |
+
+Harm came from the "unknown" cases (latency or CPU only, a data validation error): the models guessed a
+category. Still wrong for both: connection or DNS errors to a dependency read as `bad_deploy`, "too many
+clients" read as `bad_deploy`, and a NetworkPolicy change read as `dependency` (the rules say that too).
 
 ### E2: k8sgpt signal provider
 
