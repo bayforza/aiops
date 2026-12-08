@@ -40,6 +40,10 @@
     "Average confidence the copilot reported, grouped by how operators rated the root cause. A well calibrated copilot is confident when right and unsure when wrong.":
       "Copilot'un bildirdiği ortalama güven, operatörlerin kök neden oyuna göre gruplanmış. İyi ayarlanmış bir copilot haklıyken emin, yanılırken kararsızdır.",
     "Local or cloud": "Yerel mi bulut mu", "Answered locally": "Yerelde yanıtlanan",
+    "Cloud use per month": "Aylık bulut kullanımı", "Month": "Ay", "Cloud asked": "Buluta sorulan",
+    "Local model": "Yerel model", "No model": "Modelsiz",
+    "The goal: the cloud is asked less every month while root cause accuracy holds.":
+      "Hedef: kök neden doğruluğu korunurken buluta her ay daha az sorulması.",
     "Local only (data must stay inside)": "Yalnızca yerel (veri içeride kalmalı)", "Cloud second opinion asked": "Buluttan ikinci görüş istenen",
     "Cloud agreed with local result": "Bulutun yerel sonuca katıldığı", "Alerts deduplicated": "Tekrarı atılan alert'ler",
     "Answered by": "Yanıtlayan", "Root cause ": "Kök neden ", "Fix": "Düzeltme", "Avg confidence": "Ort. güven", "p50 total": "p50 toplam",
