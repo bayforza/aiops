@@ -171,7 +171,7 @@ def inputs_view(s: Settings, summary: list[dict[str, Any]]) -> list[dict[str, An
 
 
 # Channels whose URL is not itself a secret (a Slack or Teams webhook URL is).
-_SHOW_HOST = {"webhook", "grafana_irm", "opsgenie"}
+_SHOW_HOST = {"webhook", "grafana_irm", "opsgenie", "jira", "servicenow"}
 
 
 def channels_view(s: Settings, summary: list[dict[str, Any]]) -> list[dict[str, Any]]:

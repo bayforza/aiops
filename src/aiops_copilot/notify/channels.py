@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import smtplib
 import ssl
 import time
@@ -12,7 +13,7 @@ from typing import Any
 
 import httpx
 
-from ..config import NotificationConfig
+from ..config import NOTIFY_EVENTS, NotificationConfig
 from ..httpclient import build_client
 from ..inputs.base import LOOP_LABEL
 from .message import Message, fill
@@ -398,8 +399,126 @@ class WebhookChannel(Channel):
         _check(await self._client().post(self.endpoint(), json=self.payload(msg)))
 
 
+class _TicketChannel(WebhookChannel):
+    """One ticket per incident (group), found again by the dedup key: opened creates it (or comments on the open
+    one), later events comment, resolved closes it. Auth as for webhooks: basic (auth.username + password_env),
+    or a bearer token (auth.token_env), an internal CA (auth.ca_file)."""
+
+    DEFAULT_EVENTS = list(NOTIFY_EVENTS)
+    CLOSE_EVENTS = {"incident.resolved", "verification.worked"}
+
+    def base(self) -> str:
+        return self.endpoint().rstrip("/")
+
+    def body_text(self, msg: Message) -> str:
+        return _plain(msg)
+
+    async def find_open(self, msg: Message) -> Any:
+        raise NotImplementedError
+
+    async def create(self, msg: Message) -> None:
+        raise NotImplementedError
+
+    async def comment(self, ticket: Any, msg: Message) -> None:
+        raise NotImplementedError
+
+    async def close(self, ticket: Any, msg: Message) -> None:
+        raise NotImplementedError
+
+    async def send(self, msg: Message) -> None:
+        if msg.event == "test":
+            await self.create(msg)
+            return
+        ticket = await self.find_open(msg)
+        if ticket is None:
+            if msg.event == "incident.opened":
+                await self.create(msg)
+            return  # nothing open to update (closed by hand, or opened before this channel existed)
+        await self.comment(ticket, msg)
+        if msg.event in self.CLOSE_EVENTS:
+            await self.close(ticket, msg)
+
+
+class JiraChannel(_TicketChannel):
+    """Jira Cloud or Data Center (REST API v2, plain-text bodies). Cloud: auth.username = the account e-mail,
+    auth.password_env = an API token. Data Center: auth.token_env = a personal access token."""
+
+    def label(self, msg: Message) -> str:
+        return "aiops-" + re.sub(r"[^A-Za-z0-9_-]", "-", msg.dedup_key.split(":", 1)[-1])
+
+    async def find_open(self, msg: Message) -> str | None:
+        jql = f'project = "{self.cfg.ticket.project}" AND labels = "{self.label(msg)}" AND statusCategory != Done'
+        body = {"jql": jql, "maxResults": 1, "fields": ["status"]}
+        c = self._client()
+        # Jira Cloud replaced /search with /search/jql (the old one answers 410); Data Center only has /search.
+        resp = await c.post(f"{self.base()}/rest/api/2/search/jql", json=body)
+        if resp.status_code in (404, 405, 410):
+            resp = await c.post(f"{self.base()}/rest/api/2/search", json=body)
+        issues = _check(resp).json().get("issues") or []
+        return issues[0]["key"] if issues else None
+
+    async def create(self, msg: Message) -> None:
+        t = self.cfg.ticket
+        fields = {"project": {"key": t.project}, "issuetype": {"name": t.issue_type}, "summary": msg.title[:250],
+                  "description": self.body_text(msg)[:30000],
+                  "labels": [LOOP_LABEL.replace("_", "-"), self.label(msg), *t.labels]}
+        fields |= fill(t.fields, msg.context)
+        _check(await self._client().post(f"{self.base()}/rest/api/2/issue", json={"fields": fields}))
+
+    async def comment(self, ticket: str, msg: Message) -> None:
+        _check(await self._client().post(f"{self.base()}/rest/api/2/issue/{ticket}/comment",
+                                         json={"body": f"{msg.title}\n{self.body_text(msg)}"[:30000]}))
+
+    async def close(self, ticket: str, msg: Message) -> None:
+        name = self.cfg.ticket.resolve_transition
+        if not name:
+            return
+        url = f"{self.base()}/rest/api/2/issue/{ticket}/transitions"
+        found = [x for x in _check(await self._client().get(url)).json().get("transitions", [])
+                 if x.get("name", "").lower() == name.lower()]
+        if not found:
+            raise NotificationError(f"jira {ticket}: no transition named {name!r}")
+        _check(await self._client().post(url, json={"transition": {"id": found[0]["id"]}}))
+
+
+class ServiceNowChannel(_TicketChannel):
+    """ServiceNow Table API (default table incident). correlation_id = the dedup key finds the ticket again;
+    work notes carry later events. A service account with the itil role (or a narrower custom role) is enough."""
+
+    URGENCY = {"critical": "1", "warning": "2", "info": "3"}
+
+    def table(self) -> str:
+        return f"{self.base()}/api/now/table/{self.cfg.ticket.table}"
+
+    async def find_open(self, msg: Message) -> str | None:
+        resp = _check(await self._client().get(self.table(), params={
+            "sysparm_query": f"correlation_id={msg.dedup_key}^active=true", "sysparm_limit": "1",
+            "sysparm_fields": "sys_id,number"}))
+        rows = resp.json().get("result") or []
+        return rows[0]["sys_id"] if rows else None
+
+    async def create(self, msg: Message) -> None:
+        u = self.URGENCY.get(msg.severity, "2")
+        body = {"short_description": msg.title[:160], "description": self.body_text(msg), "urgency": u,
+                "impact": u, "correlation_id": msg.dedup_key, "correlation_display": "AIOps Copilot",
+                "category": "software", "work_notes": f"{LOOP_LABEL}: true"}
+        body |= fill(self.cfg.ticket.fields, msg.context)
+        _check(await self._client().post(self.table(), json=body))
+
+    async def comment(self, sys_id: str, msg: Message) -> None:
+        if msg.event in self.CLOSE_EVENTS:
+            return  # close() writes the notes
+        _check(await self._client().patch(f"{self.table()}/{sys_id}",
+                                          json={"work_notes": f"{msg.title}\n{self.body_text(msg)}"}))
+
+    async def close(self, sys_id: str, msg: Message) -> None:
+        body = fill(self.cfg.ticket.resolve_fields, msg.context) | {"work_notes": f"{msg.title}\n{msg.text}"}
+        _check(await self._client().patch(f"{self.table()}/{sys_id}", json=body))
+
+
 CHANNELS: dict[str, type[Channel]] = {
     "slack": SlackChannel, "teams": TeamsChannel, "teams_bot": TeamsBotChannel, "email": EmailChannel,
     "grafana_irm": GrafanaIrmChannel,
     "pagerduty": PagerDutyChannel, "opsgenie": OpsgenieChannel, "webhook": WebhookChannel,
+    "jira": JiraChannel, "servicenow": ServiceNowChannel,
 }

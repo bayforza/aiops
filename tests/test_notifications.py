@@ -335,3 +335,78 @@ def test_slack_clicks_rate_and_start_verification(settings, runbooks, monkeypatc
     v = store.get_incident(iid).verification
     assert v["status"] == "watching" and v["applied_by"] == "slack:ayse" and v["source"] == "slack"
     assert json.loads(reply.calls[0].request.content)["response_type"] == "ephemeral"
+
+
+# --- tickets (docs/notifications.md#jira-and-servicenow) ---
+
+def test_ticket_config_validation():
+    with pytest.raises(ValueError):
+        cfg(kind="jira", url="https://acme.atlassian.net")  # no project
+    with pytest.raises(ValueError):
+        cfg(kind="servicenow")  # no url
+    assert cfg(kind="jira", url="https://j", ticket={"project": "OPS"}).ticket.issue_type == "Task"
+
+
+@respx.mock
+def test_jira_creates_comments_and_closes(monkeypatch):
+    monkeypatch.setenv("JIRA_TOKEN", "t")
+    base = "https://acme.atlassian.net"
+    open_issues: list[dict] = []
+    search = respx.post(f"{base}/rest/api/2/search/jql").mock(
+        side_effect=lambda req: httpx.Response(200, json={"issues": list(open_issues)}))
+    create = respx.post(f"{base}/rest/api/2/issue").mock(return_value=httpx.Response(201, json={"key": "OPS-7"}))
+    comment = respx.post(f"{base}/rest/api/2/issue/OPS-7/comment").mock(return_value=httpx.Response(201))
+    trans = respx.get(f"{base}/rest/api/2/issue/OPS-7/transitions").mock(return_value=httpx.Response(
+        200, json={"transitions": [{"id": "31", "name": "Done"}]}))
+    do = respx.post(f"{base}/rest/api/2/issue/OPS-7/transitions").mock(return_value=httpx.Response(204))
+    h = hub(cfg(kind="jira", url=base, auth={"username": "ops@acme.io", "password_env": "JIRA_TOKEN"},
+                ticket={"project": "OPS", "resolve_transition": "done", "fields": {"priority": {"name": "High"}}}))
+    assert [r.status for r in run(h.publish("incident.opened", incident()))] == ["sent"]
+    fields = json.loads(create.calls[0].request.content)["fields"]
+    assert fields["project"] == {"key": "OPS"} and fields["priority"] == {"name": "High"}
+    assert "aiops-20261208-100000-abc123" in fields["labels"] and "aiops-copilot" in fields["labels"]
+    assert 'labels = "aiops-20261208-100000-abc123"' in json.loads(search.calls[0].request.content)["jql"]
+    assert create.calls[0].request.headers["authorization"].startswith("Basic ")
+    open_issues.append({"key": "OPS-7"})
+    run(h.publish("incident.opened", incident()))  # a second analysis of the same group: comment, no new issue
+    assert create.call_count == 1 and comment.call_count == 1
+    run(h.publish("incident.resolved", incident()))
+    assert comment.call_count == 2 and trans.called
+    assert json.loads(do.calls[0].request.content) == {"transition": {"id": "31"}}
+
+
+@respx.mock
+def test_jira_data_center_falls_back_to_search():
+    base = "https://jira.acme.local"
+    respx.post(f"{base}/rest/api/2/search/jql").mock(return_value=httpx.Response(404))
+    old = respx.post(f"{base}/rest/api/2/search").mock(return_value=httpx.Response(200, json={"issues": []}))
+    respx.post(f"{base}/rest/api/2/issue").mock(return_value=httpx.Response(201, json={"key": "OPS-1"}))
+    assert [r.status for r in run(hub(cfg(kind="jira", url=base, ticket={"project": "OPS"}))
+                                  .publish("incident.opened", incident()))] == ["sent"]
+    assert old.called
+
+
+@respx.mock
+def test_servicenow_creates_notes_and_resolves(monkeypatch):
+    monkeypatch.setenv("SN_PW", "pw")
+    base = "https://acme.service-now.com"
+    rows: list[dict] = []
+    query = respx.get(f"{base}/api/now/table/incident").mock(
+        side_effect=lambda req: httpx.Response(200, json={"result": list(rows)}))
+    create = respx.post(f"{base}/api/now/table/incident").mock(return_value=httpx.Response(201, json={}))
+    patch = respx.patch(f"{base}/api/now/table/incident/abc").mock(return_value=httpx.Response(200, json={}))
+    h = hub(cfg(kind="servicenow", url=base, auth={"username": "aiops", "password_env": "SN_PW"},
+                ticket={"fields": {"assignment_group": "Platform Ops"}}))
+    run(h.publish("incident.opened", incident()))
+    body = json.loads(create.calls[0].request.content)
+    assert body["correlation_id"] == "aiops-copilot:20261208-100000-abc123" and body["urgency"] == "1"
+    assert body["assignment_group"] == "Platform Ops"
+    q = query.calls[0].request.url.params["sysparm_query"]
+    assert q == "correlation_id=aiops-copilot:20261208-100000-abc123^active=true"
+    rows.append({"sys_id": "abc", "number": "INC0010001"})
+    run(h.publish("action.failed", incident(), action=ActionRecord(kind="argocd-sync", status="failed")))
+    assert "work_notes" in json.loads(patch.calls[0].request.content)
+    run(h.publish("incident.resolved", incident()))
+    closed = json.loads(patch.calls[1].request.content)
+    assert closed["state"] == "6" and closed["close_code"] == "Solution provided" and closed["close_notes"]
+    assert create.call_count == 1

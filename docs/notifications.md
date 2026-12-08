@@ -34,7 +34,8 @@ secrets are set without sending anything.
 `events: ["*"]` means all of them. Without `events`, chat channels (slack, teams, email, webhook) get
 `incident.opened`, `incident.resolved`, `action.awaiting_approval`, `action.failed`, `verification.failed`;
 paging channels (grafana_irm, pagerduty, opsgenie) get `incident.opened` and `incident.resolved`, so a page
-opens and closes with the incident. On a paging tool, other events open their own alert.
+opens and closes with the incident. On a paging tool, other events open their own alert. Ticket channels (jira,
+servicenow) get every event: the ticket gets a comment for each.
 
 ## Filters
 
@@ -118,6 +119,46 @@ the open alert up by its alias first.
 ```yaml
 - {name: opsgenie, kind: opsgenie, token_env: AIOPS_OPSGENIE_KEY, url: https://api.eu.opsgenie.com}
 ```
+
+### Jira and ServiceNow
+
+One ticket per incident (group). `incident.opened` creates it; a later analysis of the same group, an action
+or a verification adds a comment (Jira) or a work note (ServiceNow); `incident.resolved` and
+`verification.worked` close it. The ticket is found again by the incident's dedup key, so nothing is stored on
+the copilot's side and a ticket someone closed by hand is left alone. *Send test* creates a real ticket.
+
+```yaml
+- name: jira-ops
+  kind: jira
+  url: https://acme.atlassian.net            # Data Center: https://jira.example.local
+  auth: {username: aiops@acme.io, password_env: AIOPS_JIRA_API_TOKEN}   # Data Center PAT: {token_env: ...}
+  events: [incident.opened, incident.resolved, verification.failed]
+  severities: [critical, warning]
+  ticket:
+    project: OPS
+    issue_type: Task
+    labels: [aiops]
+    resolve_transition: Done                  # empty = comment only
+    fields: {priority: {name: High}}          # any extra issue fields; {{ path }} placeholders work
+
+- name: snow
+  kind: servicenow
+  url: https://acme.service-now.com
+  auth: {username: svc_aiops, password_env: AIOPS_SNOW_PASSWORD}       # or token_env for an OAuth token
+  ticket:
+    table: incident
+    fields: {assignment_group: Platform Operations, cmdb_ci: "{{ incident.target.workload }}"}
+    resolve_fields: {state: "6", close_code: Solution provided, close_notes: "{{ text }}"}
+```
+
+- **Jira** uses REST API v2 with plain-text descriptions (Cloud and Data Center). The issue carries the labels
+  `aiops-copilot` and `aiops-<incident>`; the copilot searches for an open issue with that label in the
+  project. On Cloud it uses `/rest/api/2/search/jql` and falls back to `/search` on Data Center. The account
+  needs *Browse*, *Create*, *Add comments* and, for `resolve_transition`, *Transition issues* in the project.
+- **ServiceNow** uses the Table API. `correlation_id` holds the dedup key, so `active=true` tickets with it are
+  updated instead of duplicated. Urgency and impact follow the severity (critical 1, warning 2, info 3).
+  `close_code` choices differ between instances: set `resolve_fields` to yours. The account needs read, create
+  and write on the table (the `itil` role, or a narrower custom role).
 
 ### Webhook (anything else)
 
