@@ -1,0 +1,16 @@
+# The lab's payment-gateway, managed by Argo CD with manual sync. `make scenario-bad-deploy` applies a broken
+# image outside Git; syncing the Application rolls it back to what Git says (docs/actions.md).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: payment-gateway
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/bayforza/aiops.git
+    targetRevision: main
+    path: gitops/apps/payment-gateway
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: demo

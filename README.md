@@ -96,7 +96,10 @@ Opsgenie / JSM, any webhook) by event and filter: [docs/notifications.md](docs/n
 - **The model does not invent fixes.** It only picks one of the approved runbooks under `runbooks/`;
   the patch itself is produced by code (`increase_memory_limit`, `rollback_image`).
 - **Graded autonomy.** `autonomy_level: 0` only notifies and writes a diff preview. `1` opens a PR when
-  the confidence threshold is met. Direct execution (level 2+) is deliberately absent.
+  the confidence threshold is met. `2` turns the runbook's actions (Argo CD sync, Flux reconcile, AWX job,
+  GitHub / GitLab / Jenkins / Azure DevOps pipeline, webhook) into a plan an operator approves in the UI.
+  `3` runs allow-listed runbook + action pairs without waiting. Changes always go through those systems,
+  never `kubectl apply` or `exec` by the copilot: [docs/actions.md](docs/actions.md).
 - **Auditability.** Every step is written, hash-chained, to `out/audit.jsonl`; check its integrity with
   `aiops-copilot audit-verify`.
 
@@ -241,6 +244,7 @@ The model writes `root_cause` in the language set by `llm.language` (default `en
 | `gitops/apps/` | Demo applications and failure scenarios |
 | `environments/` | `base.yaml` + one file per environment (`mac.yaml` lab, `ops.example.yaml` live) |
 | `src/aiops_copilot/inputs/` | Alert inputs: webhook adapters per tool, pollers, e-mail, generic mapping |
+| `src/aiops_copilot/actions/runner.py` | Approved actions: planning from runbooks, one adapter per delivery system |
 | `src/aiops_copilot/notify/` | Notifications: events, message rendering, one channel class per tool |
 | `src/aiops_copilot/doctor.py` | Environment preflight, read-only proof via SelfSubjectAccessReview |
 | `deploy/` | kind and monitoring stack values; `deploy/ops/` read-only RBAC for a live cluster |

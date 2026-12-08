@@ -15,6 +15,7 @@ spec:
       labels: {{- include "aiops.selector" . | nindent 8 }}
       annotations:
         checksum/config: {{ include "aiops.config" . | sha256sum }}
+        checksum/runbooks: {{ toYaml .Values.extraRunbooks | sha256sum }}
         {{- with .Values.podAnnotations }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
@@ -103,6 +104,9 @@ spec:
             - {name: config, mountPath: /etc/aiops, readOnly: true}
             - {name: data, mountPath: /data}
             - {name: tmp, mountPath: /tmp}
+            {{- if .Values.extraRunbooks }}
+            - {name: runbooks, mountPath: /etc/aiops-runbooks, readOnly: true}
+            {{- end }}
             {{- with .Values.extraVolumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -119,6 +123,11 @@ spec:
           {{- end }}
         - name: tmp
           emptyDir: {}
+        {{- if .Values.extraRunbooks }}
+        - name: runbooks
+          configMap:
+            name: {{ include "aiops.fullname" . }}-runbooks
+        {{- end }}
         {{- with .Values.extraVolumes }}
         {{- toYaml . | nindent 8 }}
         {{- end }}

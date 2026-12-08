@@ -103,7 +103,36 @@ config:
     dry_run: true
     repo_path: /data/gitops
   policy:
+    # 0 notify · 1 open PRs · 2 run runbook actions after approval in the UI · 3 allow-listed actions run
+    # without waiting (on a live environment 2+ needs environment.allow_actions, 3 allow_auto_actions).
     autonomy_level: 0
+    auto_approve: []        # level 3: ["<runbook id>:<action name>", "<runbook id>:*"]
+    approver_role: operator # or admin
+  # Actions runbook steps can run (docs/actions.md). Kinds: argocd_sync, flux_reconcile, ansible_job,
+  # github_workflow, gitlab_pipeline, jenkins_job, azure_devops_pipeline, webhook. params take
+  # {{ target.workload }}, {{ target.namespace }}, {{ labels.<name> }}, ... and runbook steps override them.
+  actions: []
+  #  - name: argocd-sync
+  #    kind: argocd_sync
+  #    url: https://argocd.example.local
+  #    token_env: AIOPS_ARGOCD_TOKEN
+  #    params: {application: "{{ target.workload }}"}
+  #  - name: flux-reconcile          # needs actionsRBAC.flux below
+  #    kind: flux_reconcile
+  #    params: {kind: Kustomization, name: "{{ target.workload }}", namespace: flux-system}
+  #  - name: restart-service
+  #    kind: ansible_job
+  #    url: https://awx.example.local
+  #    token_env: AIOPS_AWX_TOKEN
+  #    params: {job_template: 42, extra_vars: {host: "{{ target.host }}", service: "{{ labels.service }}"}}
+  #  - {name: gh-rollback, kind: github_workflow, token_env: AIOPS_GH_ACTIONS_TOKEN,
+  #     params: {repo: org/app, workflow: rollback.yml, ref: main, inputs: {app: "{{ target.workload }}"}}}
+  #  - {name: gl-pipeline, kind: gitlab_pipeline, url: https://gitlab.example.local, token_env: AIOPS_GL_TRIGGER,
+  #     params: {project: 12, ref: main, variables: {APP: "{{ target.workload }}"}}}
+  #  - {name: jenkins-rollback, kind: jenkins_job, url: https://jenkins.example.local,
+  #     auth: {username: aiops, password_env: AIOPS_JENKINS_TOKEN}, params: {job: ops/rollback}}
+  #  - {name: ado-pipeline, kind: azure_devops_pipeline, url: https://dev.azure.com/myorg,
+  #     token_env: AIOPS_ADO_PAT, params: {project: Ops, pipeline_id: 7, branch: main}}
   output_dir: /data
   audit_path: /data/audit.jsonl
   store_path: /data/aiops.db
@@ -117,6 +146,7 @@ secrets:
   #  AIOPS_LDAP_BIND_PASSWORD: ...
   #  AIOPS_WEBHOOK_TOKEN: ...          # shared token for inputs without their own token_env
   #  AIOPS_PD_SIGNING_SECRET / AIOPS_GRAFANA_TOKEN / AIOPS_DT_TOKEN / AIOPS_IMAP_PASSWORD ...  # inputs
+  #  AIOPS_ARGOCD_TOKEN / AIOPS_AWX_TOKEN / AIOPS_GH_ACTIONS_TOKEN / AIOPS_ADO_PAT ...  # actions
   #  AIOPS_SLACK_WEBHOOK_URL / AIOPS_TEAMS_WORKFLOW_URL / AIOPS_PD_ROUTING_KEY / AIOPS_SMTP_PASSWORD ...  # notifications
   #  AIOPS_CLOUD_API_KEY: ...          # only with cloud.enabled
   #  AIOPS_HOLMES_API_KEY: ...         # HolmesGPT's API key (its chart generates one)
@@ -142,6 +172,26 @@ serviceAccount:
 # Read-only access to the cluster (get/list/watch on workloads, pods, events, nodes). No secrets, no exec.
 rbac:
   create: true
+
+# Write access for actions, off by default (the copilot's own role stays read-only).
+actionsRBAC:
+  flux:
+    enabled: false          # flux_reconcile: get + patch on Flux objects, in these namespaces only
+    namespaces: [flux-system]
+
+# Site runbooks, mounted at /etc/aiops-runbooks and read after the shipped ones. A runbook with the same id
+# replaces the shipped one: this is how a runbook gets `remediation.actions` (docs/actions.md).
+extraRunbooks: {}
+#  site.yaml: |
+#    - id: bad-deploy-rollback
+#      title: Crash after the latest deploy - roll back
+#      category: bad_deploy
+#      match: {signals: [recent_rollout, crash_loop, app_error], alerts: [KubePodCrashLooping]}
+#      remediation:
+#        kind: gitops_patch
+#        action: rollback_image
+#        actions:
+#          - {action: argocd-sync}
 
 persistence:
   enabled: true

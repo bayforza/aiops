@@ -19,7 +19,8 @@ from . import __version__
 from .auth import COOKIE, Authenticator, AuthError, User
 from .correlate import Correlator
 from .inputs import InputError, InputHub
-from .models import Alert, Incident, utcnow
+from .models import ActionRecord, Alert, Incident, utcnow
+from .notify import step_record
 from .pipeline import Pipeline
 from .stats import compute
 from .store import Store
@@ -42,6 +43,11 @@ class StatusIn(BaseModel):
 
 
 class AppliedIn(BaseModel):
+    note: str = Field("", max_length=500)
+
+
+class DecisionIn(BaseModel):
+    steps: list[str] | None = None  # step ids; unset = every step waiting for approval
     note: str = Field("", max_length=500)
 
 
@@ -136,20 +142,31 @@ def create_app(pipeline: Pipeline, dedupe_seconds: int = 900, max_concurrent: in
         if pipeline.audit:
             pipeline.audit.append(event, incident_id, **data)
 
-    async def _publish(event: str, inc: Incident, note: str | None) -> None:
+    async def _publish(event: str, inc: Incident, note: str | None, action: ActionRecord | None) -> None:
         try:
-            for rec in await pipeline.notifier.publish(event, inc, note=note):
+            for rec in await pipeline.notifier.publish(event, inc, action=action, note=note):
                 audit("notify", inc.id, on=event, status=rec.status, detail=rec.detail)
         except Exception:  # noqa: BLE001 - a notification never breaks the server
             log.exception("notification %s for %s failed", event, inc.id)
 
-    def notify(event: str, inc: Incident | None, note: str | None = None) -> None:
+    def notify(event: str, inc: Incident | None, note: str | None = None, action: ActionRecord | None = None) -> None:
         """Publish an event in the background (docs/notifications.md)."""
         if inc is None or pipeline.notifier is None:
             return
-        task = asyncio.create_task(_publish(event, inc, note))
+        task = asyncio.create_task(_publish(event, inc.model_copy(deep=True), note, action))
         tasks.add(task)
         task.add_done_callback(tasks.discard)
+
+    def after_actions(inc: Incident) -> None:
+        """Every step of the plan succeeded: watch whether the fix holds (verify.py)."""
+        plan = [st for st in inc.action_plan if st.status != "skipped"]
+        if (plan and all(st.status == "succeeded" for st in plan) and pipeline.s.policy.verify_after_actions
+                and verifier is not None and pipeline.s.verification.enabled and inc.verification is None):
+            by = ", ".join(sorted({st.decided_by or "policy" for st in plan}))
+            verifier.start(inc, by=by, source="actions",
+                           note="; ".join(f"{st.action}: {st.detail}" for st in plan)[:500])
+
+    action_locks: dict[str, asyncio.Lock] = {}
 
     def resolve(incident_id: str, by: str) -> Incident | None:
         before = store.get_incident(incident_id)
@@ -164,6 +181,7 @@ def create_app(pipeline: Pipeline, dedupe_seconds: int = 900, max_concurrent: in
                 inc = await pipeline.run(alert, received_at=received_at)
                 inc.group_id = group_id
                 store.save_incident(inc)
+                after_actions(inc)
                 store.link_alert(alert_id, inc.id)
                 if group_id:
                     correlator.link_incident(group_id, inc.id)
@@ -360,6 +378,8 @@ def create_app(pipeline: Pipeline, dedupe_seconds: int = 900, max_concurrent: in
                       "min_local_confidence": s.cloud.min_local_confidence,
                       "local_only_namespaces": s.cloud.local_only_namespaces},
             "autonomy_level": s.policy.autonomy_level, "min_confidence": s.policy.min_confidence,
+            "actions": [{"name": a.name, "kind": a.kind} for a in s.actions if a.enabled],
+            "approver_role": s.policy.approver_role,
             "dry_run": s.gitops.dry_run, "queued": len(tasks),
             "correlation": {"enabled": s.correlation.enabled, "window_minutes": s.correlation.window_minutes,
                             "open_groups": sum(1 for g in correlator.groups.values() if g.status == "open")},
@@ -440,6 +460,60 @@ def create_app(pipeline: Pipeline, dedupe_seconds: int = 900, max_concurrent: in
             notify("incident.resolved", inc, note=f"Resolved by {user.username if user else 'an operator'}.")
         audit("status_changed", incident_id, status=body.status, by=user.username if user else "operator")
         return {"id": incident_id, "status": inc.status}
+
+    def approver(request: Request) -> str:
+        user = current_user(request)
+        if user is not None and not user.can(pipeline.s.policy.approver_role):
+            raise HTTPException(403, f"approving actions needs the {pipeline.s.policy.approver_role} role")
+        return user.username if user else "operator"
+
+    @app.post("/api/incidents/{incident_id}/actions/approve")
+    async def api_actions_approve(incident_id: str, body: DecisionIn, request: Request) -> dict[str, Any]:
+        """Approve waiting steps and run the plan in order (docs/actions.md)."""
+        who = approver(request)
+        if pipeline.runner is None or pipeline.s.policy.autonomy_level < 2:
+            raise HTTPException(409, "actions are off (autonomy_level < 2 or no actions configured)")
+        lock = action_locks.setdefault(incident_id, asyncio.Lock())
+        async with lock:
+            inc = get_or_404(incident_id)
+            waiting = [st for st in inc.action_plan if st.status == "awaiting_approval"
+                       and (body.steps is None or st.id in body.steps)]
+            if not waiting:
+                raise HTTPException(409, "no step is waiting for approval")
+            for st in waiting:
+                st.status, st.decided_by, st.decided_at = "approved", who, utcnow()
+            audit("action_approved", inc.id, steps=[st.id for st in waiting], by=who, note=body.note)
+            store.save_incident(inc)
+            ran = await pipeline.runner.run_plan(inc)
+            for st in ran:
+                audit("action_run", inc.id, step=st.id, action=st.action, kind=st.kind, status=st.status,
+                      detail=st.detail, url=st.url, approved_by=st.decided_by)
+                notify(f"action.{'succeeded' if st.status == 'succeeded' else 'failed'}", inc,
+                       note=f"Approved by {st.decided_by}.", action=step_record(st))
+            store.save_incident(inc)
+            after_actions(inc)
+            nxt = next((st for st in inc.action_plan if st.status == "awaiting_approval"), None)
+            if nxt is not None and all(st.status == "succeeded" for st in ran):
+                notify("action.awaiting_approval", inc, action=step_record(nxt))
+            return {"id": inc.id, "action_plan": [st.model_dump(mode="json") for st in inc.action_plan],
+                    "verification": inc.verification}
+
+    @app.post("/api/incidents/{incident_id}/actions/reject")
+    async def api_actions_reject(incident_id: str, body: DecisionIn, request: Request) -> dict[str, Any]:
+        who = approver(request)
+        lock = action_locks.setdefault(incident_id, asyncio.Lock())
+        async with lock:
+            inc = get_or_404(incident_id)
+            waiting = [st for st in inc.action_plan if st.status in ("awaiting_approval", "approved")
+                       and (body.steps is None or st.id in body.steps)]
+            if not waiting:
+                raise HTTPException(409, "no step is waiting for approval")
+            for st in waiting:
+                st.status, st.decided_by, st.decided_at = "rejected", who, utcnow()
+                st.detail = body.note or "rejected"
+            audit("action_rejected", inc.id, steps=[st.id for st in waiting], by=who, note=body.note)
+            store.save_incident(inc)
+            return {"id": inc.id, "action_plan": [st.model_dump(mode="json") for st in inc.action_plan]}
 
     @app.get("/api/alerts")
     async def api_alerts(limit: int = 300) -> list[dict[str, Any]]:

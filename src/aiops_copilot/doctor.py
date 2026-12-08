@@ -132,6 +132,20 @@ def _notification_check(cfg: Any) -> Check:
     return Check(name, True, detail, required=False)
 
 
+def _action_check(cfg: Any, level: int) -> Check:
+    """One action: its secrets are set. Nothing runs."""
+    name = f"action {cfg.name}"[:22]
+    envs = [cfg.token_env, cfg.auth.token_env, cfg.auth.password_env]
+    missing = [e for e in envs if e and not os.environ.get(e)]
+    needs_url = cfg.kind in ("argocd_sync", "ansible_job", "jenkins_job", "azure_devops_pipeline", "webhook")
+    if needs_url and not cfg.url:
+        missing.append("url")
+    detail = f"{cfg.kind}" + ("" if level >= 2 else f"; idle at autonomy_level {level} (needs 2+)")
+    if missing:
+        return Check(name, False, f"{detail}; not set: {', '.join(missing)}", required=False)
+    return Check(name, True, detail, required=False)
+
+
 async def run_checks(s: Settings) -> list[Check]:
     env = s.environment
     checks = [Check("environment", True, f"{env.name} ({env.kind})")]
@@ -151,6 +165,7 @@ async def run_checks(s: Settings) -> list[Check]:
         if inp.mode == "poll" and inp.kind == "alertmanager" and inp.url:
             tasks.append(_http("alertmanager", inp.url, inp.auth, "/api/v2/status", _am_detail))
     checks.extend(_notification_check(n) for n in s.effective_notifications())
+    checks.extend(_action_check(a, s.policy.autonomy_level) for a in s.actions if a.enabled)
     for c in [s.llm, *s.local_llms]:
         if c.enabled:
             tasks.append(_http(f"llm {c.name or c.model}"[:22], c.base_url, HttpAuth(), "/models",

@@ -37,3 +37,41 @@ subjects:
     name: {{ include "aiops.serviceAccount" . }}
     namespace: {{ .Release.Namespace }}
 {{- end }}
+{{- $flux := dig "flux" dict (.Values.actionsRBAC | default dict) }}
+{{- if $flux.enabled }}
+---
+# flux_reconcile actions (docs/actions.md): only the reconcile annotation on Flux objects, nothing else.
+# Off by default; the rest of the copilot's access stays read-only.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "aiops.fullname" . }}-flux-reconcile
+  labels: {{- include "aiops.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [kustomize.toolkit.fluxcd.io]
+    resources: [kustomizations]
+    verbs: [get, patch]
+  - apiGroups: [helm.toolkit.fluxcd.io]
+    resources: [helmreleases]
+    verbs: [get, patch]
+  - apiGroups: [source.toolkit.fluxcd.io]
+    resources: [gitrepositories, ocirepositories, helmrepositories]
+    verbs: [get, patch]
+{{- range $ns := ($flux.namespaces | default list) }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "aiops.fullname" $ }}-flux-reconcile
+  namespace: {{ $ns }}
+  labels: {{- include "aiops.labels" $ | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "aiops.fullname" $ }}-flux-reconcile
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "aiops.serviceAccount" $ }}
+    namespace: {{ $.Release.Namespace }}
+{{- end }}
+{{- end }}

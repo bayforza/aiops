@@ -64,8 +64,34 @@ gitops:
   dry_run: true          # false = really push a branch and open a PR (needs GITHUB_TOKEN)
 
 policy:
-  autonomy_level: 1      # 0 = notify only, 1 = may open PRs (never merges, never executes)
+  autonomy_level: 1      # 0 notify, 1 open PRs, 2 run runbook actions after approval, 3 allow-listed run unattended
   min_confidence: 0.6
+  auto_approve: []       # level 3: ["<runbook id>:<action name>", "<runbook id>:*"]
+  approver_role: operator
+  verify_after_actions: true
+
+# Actions runbook steps name in remediation.actions (docs/actions.md). Off until autonomy_level >= 2.
+actions: []
+#  - name: argocd-sync
+#    kind: argocd_sync
+#    url: https://argocd.example.local
+#    token_env: AIOPS_ARGOCD_TOKEN
+#    params: {application: "{{ target.workload }}"}
+#  - {name: flux-reconcile, kind: flux_reconcile,
+#     params: {kind: Kustomization, name: "{{ target.workload }}", namespace: flux-system}}
+#  - {name: restart-service, kind: ansible_job, url: https://awx.example.local, token_env: AIOPS_AWX_TOKEN,
+#     params: {job_template: 42, extra_vars: {host: "{{ target.host }}"}}}
+#  - {name: gh-rollback, kind: github_workflow, token_env: AIOPS_GH_ACTIONS_TOKEN,
+#     params: {repo: org/app, workflow: rollback.yml, ref: main, inputs: {app: "{{ target.workload }}"}}}
+#  - {name: gl-pipeline, kind: gitlab_pipeline, url: https://gitlab.example.local, token_env: AIOPS_GL_TRIGGER,
+#     params: {project: 12, ref: main, variables: {APP: "{{ target.workload }}"}}}
+#  - {name: jenkins-rollback, kind: jenkins_job, url: https://jenkins.example.local,
+#     auth: {username: aiops, password_env: AIOPS_JENKINS_TOKEN}, params: {job: ops/rollback}}
+#  - {name: ado-pipeline, kind: azure_devops_pipeline, url: https://dev.azure.com/myorg, token_env: AIOPS_ADO_PAT,
+#     params: {project: Ops, pipeline_id: 7, branch: main}}
+#  - {name: ticket, kind: webhook, url: https://itsm.example.local/api/changes, token_env: AIOPS_ITSM_TOKEN,
+#     params: {body: {summary: "Rollback {{ target.workload }}", incident: "{{ id }}"}}}
+extra_runbooks_dirs: []  # site runbooks read after runbooks_dir; the same id replaces a shipped runbook
 
 context:
   window_minutes: 30

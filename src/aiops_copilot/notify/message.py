@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ..inputs.base import LOOP_LABEL, SOURCE_LABEL, get_path
-from ..models import ActionRecord, Incident
+from ..models import ActionRecord, ActionStep, Incident
 
 _TITLES = {
     "incident.opened": "{alert} · {where}",
@@ -54,6 +54,12 @@ def _action_line(a: ActionRecord) -> str | None:
     return None
 
 
+def step_record(step: ActionStep) -> ActionRecord:
+    """An action plan step as the record notifications and the incident's action list show."""
+    return ActionRecord(kind=f"{step.action} ({step.kind})", status=step.status, detail=step.detail or
+                        ", ".join(f"{k}={v}" for k, v in step.params.items())[:300], url=step.url)
+
+
 def render(event: str, incident: Incident, ui_url: str | None = None, action: ActionRecord | None = None,
            note: str | None = None) -> Message:
     a = incident.analysis
@@ -71,6 +77,9 @@ def render(event: str, incident: Incident, ui_url: str | None = None, action: Ac
         if a.remediation.kind != "none":
             lines.append(f"Proposal ({a.remediation.kind}): {a.remediation.description}")
         lines += [line for act in incident.actions if (line := _action_line(act))]
+        for st in incident.action_plan:
+            who = " (allow-listed, ran without approval)" if st.auto else ""
+            lines.append(f"Action {st.action} ({st.kind}): {st.status}{who}{': ' + st.detail if st.detail else ''}")
     elif action is not None:
         lines.append(_action_line(action) or f"{action.kind} {action.status}: {action.detail}")
     elif event.startswith("verification."):

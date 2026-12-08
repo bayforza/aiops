@@ -16,11 +16,11 @@ from ..config import NotificationConfig, Settings
 from ..inputs.base import SOURCE_LABEL
 from ..models import ActionRecord, Incident, utcnow
 from .channels import CHANNELS, Channel, NotificationError
-from .message import Message, render, sample_message
+from .message import Message, render, sample_message, step_record
 
 log = logging.getLogger("aiops.notify")
 
-__all__ = ["NotificationHub", "Message", "render", "NotificationError"]
+__all__ = ["NotificationHub", "Message", "render", "step_record", "NotificationError"]
 
 
 class NotificationHub:

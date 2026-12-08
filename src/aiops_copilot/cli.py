@@ -67,7 +67,8 @@ def main(argv: list[str] | None = None) -> int:
         from .training import export_dataset
 
         out = Path(args.out or Path(settings.output_dir) / "training")
-        report = export_dataset(Store(settings.store_path), RunbookStore.from_dir(settings.runbooks_dir), out,
+        report = export_dataset(Store(settings.store_path),
+            RunbookStore.from_dir(settings.runbooks_dir, *settings.extra_runbooks_dirs), out,
                                 include_cloud=args.include_cloud, budget_chars=settings.context.budget_chars,
                                 language=settings.llm.language)
         print(report.summary())

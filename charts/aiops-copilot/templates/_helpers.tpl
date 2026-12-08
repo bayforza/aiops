@@ -58,5 +58,8 @@ http://{{ include "aiops.fullname" . }}-ollama.{{ .Release.Namespace }}.svc:1143
 {{- $_ := set $kn "embedding" $emb -}}
 {{- end -}}
 {{- $_ := set $cfg "knowledge" $kn -}}
+{{- if .Values.extraRunbooks -}}
+{{- $_ := set $cfg "extra_runbooks_dirs" (append (default list $cfg.extra_runbooks_dirs) "/etc/aiops-runbooks") -}}
+{{- end -}}
 {{- toYaml $cfg -}}
 {{- end -}}

@@ -219,6 +219,7 @@ async function viewIncident(id) {
           ${diff ? `<h3>Proposed change ${badge(diff.status)}</h3><pre>${esc(diff.diff)}</pre>` : ""}
           ${inc.actions.filter((x) => !x.diff && !x.url).map((x) => `<p class="muted">${esc(x.kind)}: ${esc(x.status)} ${esc(x.detail)}</p>`).join("")}
         </div>
+        ${actionPlan(inc, state.info)}
         <div class="card">
           <h2>Signals and context</h2>
           ${inc.signals.length ? `<table><thead><tr><th>Signal</th><th>Detail</th><th class="num">Weight</th></tr></thead><tbody>${inc.signals.map((s) => `<tr><td><span class="chip">${esc(s.kind)}</span></td><td>${esc(s.detail)}</td><td class="num">${s.weight.toFixed(1)}</td></tr>`).join("")}</tbody></table>` : '<p class="muted">No deterministic signal.</p>'}
@@ -288,6 +289,18 @@ async function viewIncident(id) {
       </div>
     </div>`;
 
+  document.querySelectorAll("[data-plan]").forEach((b) => b.onclick = async () => {
+    const approve = b.dataset.plan === "approve";
+    if (approve && !confirm("Run the waiting actions now? They change the system through the configured tools.")) return;
+    const note = (document.getElementById("planNote") || {}).value || "";
+    b.disabled = true;
+    try {
+      const r = await api(`/api/incidents/${encodeURIComponent(id)}/actions/${b.dataset.plan}`, { method: "POST", body: JSON.stringify({ note }) });
+      const failed = r.action_plan.filter((x) => x.status === "failed").length;
+      toast(approve ? (failed ? `${failed} step failed` : "Actions ran") : "Rejected");
+    } catch (err) { toast(`Failed: ${err.message}`); }
+    viewIncident(id);
+  });
   const ap = document.getElementById("applied");
   if (ap) ap.onclick = async () => {
     const note = document.getElementById("appliedNote").value || "";
@@ -363,6 +376,29 @@ async function viewKnowledge() {
     <div class="card tablewrap">${rows.length ? `<table><thead><tr><th>Alert</th><th>Target</th><th>Category</th><th>Root cause</th><th>Runbook</th><th class="num">Worked</th><th class="num">Failed</th><th>Answer from memory</th><th>Updated</th></tr></thead><tbody>
       ${rows.map((r) => `<tr><td><strong>${esc(r.alert)}</strong></td><td><span class="chip">${esc(r.target)}</span></td><td>${esc(r.category)}</td><td><div class="clip">${esc(r.root_cause)}</div></td><td class="mono">${esc(r.runbook_id || "–")}</td><td class="num">${r.successes}</td><td class="num">${r.failures}</td><td>${r.trusted ? badge("yes", "b-memory") : badge("not yet")}</td><td>${when(r.updated_at)}</td></tr>`).join("")}
     </tbody></table>` : '<div class="empty">Nothing learned yet. Mark a fix as applied on an incident; after the verification window it shows up here.</div>'}</div>`;
+}
+
+// ---------- action plan ----------
+const stepCls = { awaiting_approval: "b-open", approved: "b-local", running: "b-local", succeeded: "b-correct", failed: "b-wrong", rejected: "", skipped: "" };
+function actionPlan(inc, info) {
+  const plan = inc.action_plan || [];
+  if (!plan.length) return "";
+  const waiting = plan.some((x) => x.status === "awaiting_approval");
+  return `<div class="card"><h2>Actions</h2>
+    <p class="muted">From runbook <span class="chip">${esc(plan[0].runbook_id || "–")}</span>. Steps run in order through the configured tools; a failing step stops the rest.</p>
+    <table><thead><tr><th>#</th><th>Action</th><th>Parameters</th><th>State</th><th>Decided</th><th>Result</th></tr></thead><tbody>
+      ${plan.map((x) => `<tr><td>${esc(x.id)}</td><td><strong>${esc(x.action)}</strong> <span class="chip">${esc(x.kind)}</span></td>
+        <td>${Object.entries(x.params || {}).map(([k, v]) => `<span class="chip">${esc(k)}=${esc(typeof v === "object" ? JSON.stringify(v) : v)}</span>`).join("")}</td>
+        <td>${badge(x.status.replace(/_/g, " "), stepCls[x.status] || "")}${x.auto ? ` ${badge("allow-listed")}` : ""}</td>
+        <td>${x.decided_by ? `${esc(x.decided_by)} <span class="muted">${when(x.decided_at)}</span>` : '<span class="muted">–</span>'}</td>
+        <td>${x.url ? `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.detail || x.url)}</a>` : esc(x.detail) || '<span class="muted">–</span>'}</td></tr>`).join("")}
+    </tbody></table>
+    ${waiting ? `<div style="display:flex;gap:8px;margin-top:8px;align-items:center">
+      <input type="text" id="planNote" placeholder="Note for the audit log (optional)" style="flex:1">
+      <button class="btn" data-plan="reject">Reject</button>
+      <button class="btn primary" data-plan="approve">Approve and run</button></div>
+      <p class="muted">Needs the ${esc((info && info.approver_role) || "operator")} role. Every decision is in the audit log.</p>` : ""}
+  </div>`;
 }
 
 // ---------- alerts ----------
