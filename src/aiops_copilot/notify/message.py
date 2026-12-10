@@ -75,6 +75,8 @@ def render(event: str, incident: Incident, ui_url: str | None = None, action: Ac
     if event == "incident.opened":
         lines.append(f"Root cause: {a.root_cause or 'unknown'}")
         lines += [f"• {e}" for e in a.evidence[:4]]
+        if incident.injection:
+            lines.append("⚠ Possible prompt injection in the collected data; automatic steps are off.")
         if a.remediation.kind != "none":
             lines.append(f"Proposal ({a.remediation.kind}): {a.remediation.description}")
         lines += [line for act in incident.actions if (line := _action_line(act))]

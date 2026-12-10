@@ -213,6 +213,8 @@ class Incident(BaseModel):
     signals: list[Signal] = Field(default_factory=list)
     analysis: RCAResult = Field(default_factory=RCAResult)
     actions: list[ActionRecord] = Field(default_factory=list)
+    # Collected texts that read like instructions to a model (preprocess/guard.py); non-empty = no automatic steps.
+    injection: list[str] = Field(default_factory=list)
     # Actions from the runbook (autonomy level 2+), run in order after approval (docs/actions.md).
     action_plan: list[ActionStep] = Field(default_factory=list)
     timings_ms: dict[str, int] = Field(default_factory=dict)
