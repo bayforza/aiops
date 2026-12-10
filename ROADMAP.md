@@ -93,7 +93,7 @@ clients" read as `bad_deploy`, and a NetworkPolicy change read as `dependency` (
       one `k8sgpt_finding` signal for the model; only results about the alert's workload, pod or node
 - [x] Recorded k8sgpt output in `tests/fixtures/k8sgpt-demo.json`; optional binary in the image
       (`--build-arg K8SGPT_VERSION`)
-- [ ] Eval on the lab scenarios: rules vs rules+k8sgpt, then decide the default
+- [x] Eval on the lab (`eval/lab/`): of 11 faults, rules 7 → 8, 3b 7 → 8, 7b 6 → 9, none worse (docs/k8sgpt.md)
 - Later: the same over `k8sgpt serve --mcp`
 
 ### E3: HolmesGPT escalation

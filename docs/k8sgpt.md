@@ -55,6 +55,26 @@ chart points at the pod's `/tmp` volume.
 
 ## Eval
 
-The provider must show a gain before it is turned on by default. Recorded k8sgpt output for the demo
-applications is in `tests/fixtures/k8sgpt-demo.json`; compare `providers: [rules]` with `[rules, k8sgpt]` on
-the lab scenarios before enabling it on a live cluster.
+`eval/lab/` has 11 faults for the kind lab: each incident is collected once and analysed with both settings.
+
+```bash
+kubectl --context kind-aiops apply -f eval/lab/manifests.yaml   # then wait about two minutes
+python -m eval.lab.run -c environments/mac.yaml                 # --no-llm for the rules alone
+kubectl --context kind-aiops delete namespace aiops-eval
+```
+
+One run on 2026-12-10, k8sgpt v0.4.41 in a container, Ollama on an M1 Pro. Right category, of 11:
+
+| Model | `[rules]` | `[rules, k8sgpt]` |
+|---|---|---|
+| none | 7 | 8 |
+| qwen2.5:3b-instruct | 7 | 8 |
+| qwen2.5:7b-instruct | 6 | 9 |
+
+k8sgpt adds what our rules do not look at: a missing Secret mount (with every model), and with the 7b model a
+Service whose selector matches nothing and a PVC with an unknown StorageClass. No case got worse. It adds about
+2 to 3 seconds per incident here. Several of the faults were picked because k8sgpt has an analyzer for them, so the
+gain on ordinary incidents is smaller.
+
+The default stays `[rules]` because the standard image has no k8sgpt binary. Where you build it in,
+turn it on.
