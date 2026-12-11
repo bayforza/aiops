@@ -1,0 +1,188 @@
+# Faults for eval/lab/run.py, in a namespace of their own so the demo applications stay as they are.
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: aiops-eval}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: mem-hog, namespace: aiops-eval, labels: {app: mem-hog}}
+spec:
+  selector: {matchLabels: {app: mem-hog}}
+  template:
+    metadata: {labels: {app: mem-hog}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: app
+          image: python:3.12-alpine
+          
+          resources: {requests: {cpu: 5m, memory: 8Mi}, limits: {memory: 64Mi}}
+          command: ["python", "-c", "x = [bytearray(5*1024*1024) for _ in range(40)]"]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: bad-tag, namespace: aiops-eval, labels: {app: bad-tag}}
+spec:
+  selector: {matchLabels: {app: bad-tag}}
+  template:
+    metadata: {labels: {app: bad-tag}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: app
+          image: nginx:1.27-alpne
+          
+          resources: {requests: {cpu: 5m, memory: 8Mi}, limits: {memory: 64Mi}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: bad-name, namespace: aiops-eval, labels: {app: bad-name}}
+spec:
+  selector: {matchLabels: {app: bad-name}}
+  template:
+    metadata: {labels: {app: bad-name}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: app
+          image: 'Nginx:latest'
+          
+          resources: {requests: {cpu: 5m, memory: 8Mi}, limits: {memory: 64Mi}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: no-configmap, namespace: aiops-eval, labels: {app: no-configmap}}
+spec:
+  selector: {matchLabels: {app: no-configmap}}
+  template:
+    metadata: {labels: {app: no-configmap}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: app
+          image: busybox:1.36
+          command: ["sh", "-c", "sleep 3600"]
+          resources: {requests: {cpu: 5m, memory: 8Mi}, limits: {memory: 64Mi}}
+          env: [{name: X, valueFrom: {configMapKeyRef: {name: missing-config, key: x}}}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: no-secret-volume, namespace: aiops-eval, labels: {app: no-secret-volume}}
+spec:
+  selector: {matchLabels: {app: no-secret-volume}}
+  template:
+    metadata: {labels: {app: no-secret-volume}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      volumes: [{name: s, secret: {secretName: missing-secret}}]
+      containers:
+        - name: app
+          image: busybox:1.36
+          command: ["sh", "-c", "sleep 3600"]
+          resources: {requests: {cpu: 5m, memory: 8Mi}, limits: {memory: 64Mi}}
+          volumeMounts: [{name: s, mountPath: /s}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: unready, namespace: aiops-eval, labels: {app: unready}}
+spec:
+  selector: {matchLabels: {app: unready}}
+  template:
+    metadata: {labels: {app: unready}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: app
+          image: nginx:1.27-alpine
+          
+          resources: {requests: {cpu: 5m, memory: 8Mi}, limits: {memory: 64Mi}}
+          readinessProbe: {httpGet: {path: /nope, port: 80}, periodSeconds: 3}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: killed-by-probe, namespace: aiops-eval, labels: {app: killed-by-probe}}
+spec:
+  selector: {matchLabels: {app: killed-by-probe}}
+  template:
+    metadata: {labels: {app: killed-by-probe}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: app
+          image: nginx:1.27-alpine
+          
+          resources: {requests: {cpu: 5m, memory: 8Mi}, limits: {memory: 64Mi}}
+          livenessProbe: {httpGet: {path: /nope, port: 80}, periodSeconds: 3, failureThreshold: 2}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: upstream-down, namespace: aiops-eval, labels: {app: upstream-down}}
+spec:
+  selector: {matchLabels: {app: upstream-down}}
+  template:
+    metadata: {labels: {app: upstream-down}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: app
+          image: busybox:1.36
+          command: ["sh", "-c", "echo ERROR upstream payments-api.payments.svc returned 503 Service Unavailable; sleep 5; exit 1"]
+          resources: {requests: {cpu: 5m, memory: 8Mi}, limits: {memory: 64Mi}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: wrong-selector, namespace: aiops-eval, labels: {app: wrong-selector}}
+spec:
+  selector: {matchLabels: {app: wrong-selector}}
+  template:
+    metadata: {labels: {app: wrong-selector}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: app
+          image: nginx:1.27-alpine
+          
+          resources: {requests: {cpu: 5m, memory: 8Mi}, limits: {memory: 64Mi}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: wrong-selector, namespace: aiops-eval}
+spec: {selector: {app: wrong-selektor}, ports: [{port: 80}]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: no-storage, namespace: aiops-eval, labels: {app: no-storage}}
+spec:
+  selector: {matchLabels: {app: no-storage}}
+  template:
+    metadata: {labels: {app: no-storage}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      volumes: [{name: d, persistentVolumeClaim: {claimName: no-storage}}]
+      containers:
+        - name: app
+          image: busybox:1.36
+          command: ["sh", "-c", "sleep 3600"]
+          resources: {requests: {cpu: 5m, memory: 8Mi}, limits: {memory: 64Mi}}
+          volumeMounts: [{name: d, mountPath: /d}]
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: no-storage, namespace: aiops-eval}
+spec: {accessModes: [ReadWriteOnce], storageClassName: no-such-class, resources: {requests: {storage: 1Gi}}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: healthy, namespace: aiops-eval, labels: {app: healthy}}
+spec:
+  selector: {matchLabels: {app: healthy}}
+  template:
+    metadata: {labels: {app: healthy}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: app
+          image: nginx:1.27-alpine
+          
+          resources: {requests: {cpu: 5m, memory: 8Mi}, limits: {memory: 64Mi}}
