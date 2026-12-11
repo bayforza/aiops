@@ -272,6 +272,7 @@ async function viewIncident(id) {
       <div class="stack">
         <div class="card">
           <h2>Root cause</h2>
+          ${(inc.injection || []).length ? '<p class="warn-t">Possible prompt injection: some collected text reads like instructions to a model. Automatic steps are off for this incident; details are in the notes.</p>' : ""}
           <p class="rc">${esc(a.root_cause) || '<span class="muted">No root cause</span>'}</p>
           <dl class="kv">
             <dt>Category</dt><dd>${esc(a.category)}</dd>

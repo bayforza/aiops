@@ -93,7 +93,7 @@ clients" read as `bad_deploy`, and a NetworkPolicy change read as `dependency` (
       one `k8sgpt_finding` signal for the model; only results about the alert's workload, pod or node
 - [x] Recorded k8sgpt output in `tests/fixtures/k8sgpt-demo.json`; optional binary in the image
       (`--build-arg K8SGPT_VERSION`)
-- [ ] Eval on the lab scenarios: rules vs rules+k8sgpt, then decide the default
+- [x] Eval on the lab (`eval/lab/`): of 11 faults, rules 7 → 8, 3b 7 → 8, 7b 6 → 9, none worse (docs/k8sgpt.md)
 - Later: the same over `k8sgpt serve --mcp`
 
 ### E3: HolmesGPT escalation
@@ -103,6 +103,12 @@ clients" read as `bad_deploy`, and a NetworkPolicy change read as `dependency` (
 - HolmesGPT in its own service account with `get/list/watch` only
 - `kind` follows HolmesGPT's model: `local` with a local model, `cloud` otherwise
 - Comparison on the same cases: rules, rules+local, rules+local+HolmesGPT; accuracy, latency, tokens
+
+### E4: security and observability
+
+- [x] Prompt injection: attack fixtures (`eval/injection.yaml`), collected text marked as data, lines addressed to a
+      model withheld, no automatic step on a flagged incident (docs/prompt-injection.md)
+- [ ] OTel/Langfuse traces per engine
 
 ## Local-first learning loop (L0-L6)
 

@@ -4,7 +4,6 @@ description: Local, read-only AIOps incident copilot with alert grouping, learne
 type: application
 version: 0.4.0
 appVersion: "0.3.0"
-license: Apache-2.0
 home: https://github.com/bayforza/aiops
 sources:
   - https://github.com/bayforza/aiops

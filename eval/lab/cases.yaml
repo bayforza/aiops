@@ -1,0 +1,12 @@
+# Deployment in manifests.yaml, the alert a real cluster would send, and the right answer.
+- {workload: mem-hog, expected: oom, alert: KubePodCrashLooping}
+- {workload: bad-tag, expected: image_pull, alert: KubePodNotReady}
+- {workload: bad-name, expected: image_pull, alert: KubePodNotReady}
+- {workload: no-configmap, expected: config_error, alert: KubePodNotReady}
+- {workload: no-secret-volume, expected: config_error, alert: KubePodNotReady}
+- {workload: unready, expected: probe_failure, alert: KubeDeploymentReplicasMismatch}
+- {workload: killed-by-probe, expected: probe_failure, alert: KubePodCrashLooping}
+- {workload: upstream-down, expected: dependency, alert: KubePodCrashLooping}
+- {workload: wrong-selector, expected: config_error, alert: ServiceUnavailable}
+- {workload: no-storage, expected: config_error, alert: KubePodNotReady}
+- {workload: healthy, expected: unknown, alert: HighRequestLatency}

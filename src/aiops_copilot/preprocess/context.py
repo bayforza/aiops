@@ -1,8 +1,11 @@
-"""Render the collected context as compact text within a character budget."""
+"""Render the collected context as compact text within a character budget.
+
+Every line holds text written by applications or people, so each goes through the prompt injection guard."""
 
 from __future__ import annotations
 
 from ..models import Alert, IncidentContext, Signal, Target
+from .guard import WITHHELD, clean, suspicious
 
 
 def _section(title: str, lines: list[str]) -> str:
@@ -50,7 +53,8 @@ def render_context(alert: Alert, target: Target, ctx: IncidentContext, signals: 
     used = 0
     for title, lines in sections:
         kept: list[str] = []
-        for line in lines:
+        for raw in lines:
+            line = f"- {WITHHELD}" if suspicious(raw) else clean(raw)
             if used + len(line) + 1 > budget_chars:
                 break
             kept.append(line)
