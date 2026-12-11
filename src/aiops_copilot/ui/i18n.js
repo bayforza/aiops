@@ -57,6 +57,8 @@
       "Eşleşen incident yok. Bir senaryo çalıştırın (make scenario-oom) ya da /webhook/alertmanager adresine alert gönderin.",
     // incident detail
     "← Incidents": "← Incident'lar", "Acknowledge": "Üstlen", "Resolve": "Çözüldü", "Reopen": "Yeniden aç",
+    "Possible prompt injection: some collected text reads like instructions to a model. Automatic steps are off for this incident; details are in the notes.":
+      "Olası prompt injection: toplanan metinlerden bazıları modele verilmiş talimat gibi görünüyor. Bu incident'ta otomatik adımlar kapalı; ayrıntılar notlarda.",
     "No root cause": "Kök neden yok", "Main evidence": "Ana kanıtlar", "No matching runbook.": "Eşleşen runbook yok.",
     "Pull request:": "Pull request:", "Did the fix work?": "Düzeltme işe yaradı mı?", "Was this right?": "Bu doğru muydu?",
     "Correct": "Doğru", "Partly": "Kısmen", "Wrong": "Yanlış", "Your name": "Adınız", "Save": "Kaydet",

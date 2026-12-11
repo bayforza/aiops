@@ -32,7 +32,7 @@ from .models import (
     utcnow,
 )
 from .notify import NotificationHub, step_record
-from .preprocess import deterministic_rca, render_context, summarize_logs
+from .preprocess import deterministic_rca, render_context, scan_injection, summarize_logs
 from .providers import InvestigationRequest, Investigator, RuleSignalProvider, SignalProvider, merge_signals
 from .routing import CLOUD, decide, local_only_reason
 from .runbooks import Runbook, RunbookStore
@@ -229,6 +229,7 @@ class Pipeline:
         result.runbook_id = runbook.id if runbook else None
         result.remediation = build_remediation(result, runbook, incident.signals)
         incident.analysis = result
+        self._guard(incident, det)
         self._audit("analysis_done", incident, category=result.category.value, confidence=result.confidence,
                     source=result.source, runbook=result.runbook_id)
 
@@ -238,6 +239,19 @@ class Pipeline:
         incident.timings_ms["total"] = int((time.perf_counter() - t0) * 1000)
         self._save(incident)
         return incident
+
+    def _guard(self, incident: Incident, det: RCAResult) -> None:
+        """Collected text that reads like instructions to a model: say so, and act on nothing it could have steered."""
+        hits = scan_injection(incident.alert, incident.context)
+        if not hits:
+            return
+        a = incident.analysis
+        incident.injection = hits[:5]
+        a.notes.append(f"Possible prompt injection in the collected data; automatic steps are off. {hits[0]}")
+        # Only a strong rule agreeing with the answer proves it was not the text that decided.
+        if not (strong_rule(det) and det.category == a.category):
+            a.confidence = min(a.confidence, 0.3)
+        self._audit("injection_suspected", incident, texts=hits[:5], category=a.category.value)
 
     async def _lookup(self, incident: Incident) -> Lookup:
         if self.knowledge is None:
@@ -469,8 +483,9 @@ class Pipeline:
         a = incident.analysis
         policy = self.s.policy
         if self.actor and a.remediation.kind == "gitops_patch":
-            allowed = policy.autonomy_level >= 1 and a.confidence >= policy.min_confidence
-            if not allowed:
+            allowed = (policy.autonomy_level >= 1 and a.confidence >= policy.min_confidence
+                       and not incident.injection)
+            if not allowed and not incident.injection:
                 a.notes.append(f"No PR opened (level {policy.autonomy_level}, confidence {a.confidence:.0%} < "
                                f"{policy.min_confidence:.0%} or level 0); diff preview only.")
             record = await self.actor.propose(incident, preview_only=not allowed)
@@ -503,7 +518,7 @@ class Pipeline:
             a.notes.append(f"No action plan: confidence {a.confidence:.0%} < {policy.min_confidence:.0%}.")
             return
         incident.action_plan = self.runner.plan(incident, runbook, policy.auto_approve,
-                                                auto=policy.autonomy_level >= 3)
+                                                auto=policy.autonomy_level >= 3 and not incident.injection)
         self._audit("actions_planned", incident, runbook=runbook.id,
                     steps=[{"id": st.id, "action": st.action, "kind": st.kind, "status": st.status}
                            for st in incident.action_plan])

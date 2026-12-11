@@ -104,6 +104,12 @@ clients" read as `bad_deploy`, and a NetworkPolicy change read as `dependency` (
 - `kind` follows HolmesGPT's model: `local` with a local model, `cloud` otherwise
 - Comparison on the same cases: rules, rules+local, rules+local+HolmesGPT; accuracy, latency, tokens
 
+### E4: security and observability
+
+- [x] Prompt injection: attack fixtures (`eval/injection.yaml`), collected text marked as data, lines addressed to a
+      model withheld, no automatic step on a flagged incident (docs/prompt-injection.md)
+- [ ] OTel/Langfuse traces per engine
+
 ## Local-first learning loop (L0-L6)
 
 > Plan and method: [docs/local-first.md](docs/local-first.md). Decision: [ADR 0003](docs/adr/0003-local-first-learning-loop.md).
