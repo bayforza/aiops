@@ -1,0 +1,50 @@
+# Agentgateway (LLM gateway, ADR 0008) for running the copilot outside Kubernetes.
+#
+#   docker compose up -d                       # gateway on :4000 in front of the Ollama on this machine
+#   docker compose --profile ollama up -d      # ... and Ollama in a container instead
+#   docker compose --profile ollama --profile copilot up -d   # the whole stack, UI on http://localhost:8080/ui/
+#
+# With `make run` on the host, send model calls through the gateway and show its usage on the Models page:
+#   AIOPS_LLM_BASE_URL=http://localhost:4000/v1 AIOPS_GATEWAY_METRICS_URL=http://localhost:15020/metrics make run
+# Ports are bound to 127.0.0.1 only.
+services:
+  agentgateway:
+    image: cr.agentgateway.dev/agentgateway:v1.8.1
+    command: ["-f", "/etc/agentgateway/config.yaml"]
+    volumes:
+      - ./deploy/compose/agentgateway.yaml:/etc/agentgateway/config.yaml:ro
+    environment:
+      AIOPS_CLOUD_API_KEY: ${AIOPS_CLOUD_API_KEY:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # the Ollama on the host, or the ollama service's published port
+    ports:
+      - "127.0.0.1:4000:4000"     # OpenAI-compatible API
+      - "127.0.0.1:15020:15020"   # Prometheus metrics
+    read_only: true
+    restart: unless-stopped
+
+  ollama:
+    profiles: [ollama]
+    image: ollama/ollama:0.13.0
+    volumes:
+      - ollama:/root/.ollama
+    environment:
+      OLLAMA_KEEP_ALIVE: 24h
+    ports:
+      - "127.0.0.1:11434:11434"
+    restart: unless-stopped
+
+  copilot:
+    profiles: [copilot]
+    build: .
+    volumes:
+      - ./deploy/compose/copilot.yaml:/etc/aiops/config.yaml:ro
+      - copilot-data:/data
+    depends_on: [agentgateway]
+    ports:
+      - "127.0.0.1:8080:8080"
+    restart: unless-stopped
+
+volumes:
+  ollama:
+  copilot-data:

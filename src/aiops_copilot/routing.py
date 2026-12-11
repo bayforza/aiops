@@ -44,7 +44,7 @@ def decide(cfg: CloudConfig, result: RCAResult, evidence: EvidenceAssessment, al
     reason = local_only_reason(cfg, alert, target)
     if reason:
         return RouteDecision(LOCAL_ONLY, reason)
-    if not os.environ.get(cfg.api_key_env):
+    if cfg.api_key_env and not os.environ.get(cfg.api_key_env):
         return RouteDecision(LOCAL, f"{cfg.api_key_env} is not set")
     score = min(result.confidence, evidence.score)
     if result.category != Category.UNKNOWN and score >= cfg.min_local_confidence:

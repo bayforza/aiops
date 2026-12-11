@@ -1,8 +1,8 @@
 apiVersion: v2
 name: aiops-copilot
-description: Local, read-only AIOps incident copilot with alert grouping, learned resolutions and an optional local LLM
+description: Local, read-only AIOps incident copilot with alert grouping, learned resolutions, an LLM gateway and an optional local LLM
 type: application
-version: 0.3.0
+version: 0.4.0
 appVersion: "0.3.0"
 license: Apache-2.0
 home: https://github.com/bayforza/aiops
