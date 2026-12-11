@@ -24,6 +24,7 @@ from pydantic import BaseModel, Field
 from . import __version__, integrations
 from .auth import COOKIE, Authenticator, AuthError, User
 from .correlate import Correlator
+from .gateway import fetch_usage
 from .inputs import InputError, InputHub
 from .models import ActionRecord, Alert, Incident, utcnow
 from .notify import step_record
@@ -410,6 +411,7 @@ def create_app(pipeline: Pipeline, dedupe_seconds: int = 900, max_concurrent: in
             "verification": {"enabled": verifier is not None and s.verification.enabled,
                              "window_hours": s.verification.window_hours},
             "auth": {"enabled": auth is not None, "ldap": s.auth.ldap.enabled},
+            "gateway": {"enabled": s.gateway.enabled, "url": s.gateway.url},
         }
 
     @app.get("/api/incidents")
@@ -658,6 +660,11 @@ def create_app(pipeline: Pipeline, dedupe_seconds: int = 900, max_concurrent: in
     @app.get("/api/stats")
     async def api_stats() -> dict[str, Any]:
         return compute(store.incidents(limit=5000), store.latest_votes(), store.alerts(limit=20000))
+
+    @app.get("/api/gateway")
+    async def api_gateway() -> dict[str, Any]:
+        # Per-model usage from the LLM gateway's metrics (ADR 0008); all traffic, not only the copilot's.
+        return await fetch_usage(pipeline.s.gateway)
 
     # First API version, kept for scripts.
     @app.get("/incidents")

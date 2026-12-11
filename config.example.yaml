@@ -263,9 +263,20 @@ cloud:
   provider: openai                       # openai: any OpenAI-compatible endpoint | anthropic: Claude
   base_url: https://api.openai.com/v1    # provider openai only
   model: gpt-4.1-mini                    # provider anthropic: e.g. claude-opus-5-5 (pip install 'aiops-copilot[claude]')
-  api_key_env: AIOPS_CLOUD_API_KEY       # the key itself is read from this env var, never from the file
+  api_key_env: AIOPS_CLOUD_API_KEY       # the key itself is read from this env var, never from the file;
+                                         # null when base_url is the LLM gateway, which holds the key itself
   timeout_s: 60
   min_local_confidence: 0.6              # ask the cloud only if min(confidence, evidence score) is below this
   local_only_namespaces: []              # e.g. [core-banking, card-vault]: never leave the organisation
   classification_label: data_classification
   local_only_classifications: [restricted, confidential]
+
+# LLM gateway (Agentgateway, ADR 0008): one OpenAI-compatible endpoint in front of every model. Model calls go
+# through it when llm.base_url (and local_llms / embedding / cloud base_url) point at it; this block only
+# says where its metrics are, for the per-model usage table on the Models page. The Helm chart runs the
+# gateway and fills this in (gateway.enabled, default true); outside Kubernetes see compose.yaml.
+# Env overrides: AIOPS_GATEWAY_URL, AIOPS_GATEWAY_METRICS_URL (setting the latter also enables it).
+gateway:
+  enabled: false
+  url: null                              # e.g. http://localhost:4000 (shown in the UI)
+  metrics_url: null                      # e.g. http://localhost:15020/metrics

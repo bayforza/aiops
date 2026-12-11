@@ -1,5 +1,5 @@
-# AIOps Copilot Helm chart. Everything runs inside the cluster: the copilot, and optionally Ollama (local LLM)
-# and PostgreSQL with pgvector (knowledge base). HolmesGPT is installed from its own chart, see
+# AIOps Copilot Helm chart. Everything runs inside the cluster: the copilot, Agentgateway (LLM gateway in front
+# of every model), and optionally Ollama (local LLM) and PostgreSQL with pgvector (knowledge base). HolmesGPT is installed from its own chart, see
 # examples/holmes-values.yaml and docs/holmesgpt.md.
 
 image:
@@ -102,8 +102,9 @@ config:
   loki:
     url: http://loki-gateway.monitoring.svc
   llm:
-    # Points at the bundled Ollama when ollama.enabled; any OpenAI-compatible URL otherwise.
-    base_url: ""            # empty = the bundled Ollama service
+    # Empty = the bundled Agentgateway when gateway.enabled (it routes the model name to Ollama, vLLM, ...),
+    # else the bundled Ollama. Any OpenAI-compatible URL otherwise.
+    base_url: 
     model: qwen2.5:3b-instruct
   knowledge:
     enabled: true
@@ -286,6 +287,55 @@ ollama:
   env:
     OLLAMA_KEEP_ALIVE: "24h"
     OLLAMA_NUM_PARALLEL: "1"
+
+# --- LLM gateway (Agentgateway, https://agentgateway.dev) ---------------------------------------------
+# One OpenAI-compatible endpoint in front of every model: the bundled Ollama, other local servers (vLLM,
+# llama.cpp, a second Ollama) and the optional cloud model. The copilot's llm.base_url, local_llms[].base_url,
+# knowledge.embedding.base_url and (with gateway.cloud.enabled) cloud.base_url point at it when they are left
+# empty; the request's model name picks the backend. Token, latency and cost metrics per model are exported
+# on :15020/metrics and shown on the UI's Models page. ADR 0008.
+gateway:
+  enabled: true
+  image:
+    repository: cr.agentgateway.dev/agentgateway
+    tag: v1.8.1
+    pullPolicy: IfNotPresent
+  port: 4000
+  # Every ollama.models entry (and ollama.embeddingModel) is added automatically, under its own name, when
+  # ollama.enabled. More backends, matched on the model name the copilot sends:
+  #   name      model name clients use ("*" and "prefix/*" patterns work)
+  #   provider  openAI (any OpenAI-compatible server), anthropic, gemini, azure, bedrock, vertex, ...
+  #   baseUrl   upstream base URL, e.g. http://vllm.llm.svc:8000/v1 (omit for the provider's public API)
+  #   model     model name sent upstream (default: the requested one)
+  #   apiKeyEnv secret env var (from `secrets`) holding the upstream key
+  models: []
+  #  - {name: qwen3-30b-a3b, provider: openAI, baseUrl: "http://vllm.llm.svc:8000/v1", model: Qwen/Qwen3-30B-A3B}
+  #  - {name: gpt-oss-20b, provider: openAI, baseUrl: "http://llamacpp.llm.svc:8080/v1"}
+  # Route the optional cloud second opinion (config.cloud, provider openai) through the gateway too. The
+  # copilot still anonymises the summary first; only the gateway holds the cloud API key.
+  cloud:
+    enabled: false
+    name: cloud           # model name the copilot asks the gateway for (sets config.cloud.model)
+    provider: openAI
+    baseUrl: ""           # empty = the provider's public API; or an approved in-country endpoint
+    model: gpt-4.1-mini
+    apiKeyEnv: AIOPS_CLOUD_API_KEY
+  # Merged into the generated config.yaml as is (policies, rate limits, guardrails; see the agentgateway docs).
+  extraConfig: {}
+  metrics:
+    port: 15020
+    # Prometheus Operator: scrape :15020/metrics. Plain Prometheus can use the pod annotations instead.
+    serviceMonitor:
+      enabled: false
+      interval: 30s
+      labels: {}          # e.g. {release: kps} to match the operator's serviceMonitorSelector
+  replicaCount: 1
+  resources:
+    requests: {cpu: 50m, memory: 64Mi}
+    limits: {memory: 512Mi}
+  nodeSelector: {}
+  tolerations: []
+  podAnnotations: {}
 
 # --- PostgreSQL + pgvector for the knowledge base ------------------------------------------------------
 postgres:

@@ -108,12 +108,16 @@ def _local_client(c: LLMConfig) -> LLMClient:
 
 
 def build_cloud_client(cloud: CloudConfig, llm: LLMConfig):
-    """The cloud second-opinion client, or None unless enabled and its API key env var is set."""
-    key = os.environ.get(cloud.api_key_env)
+    """The cloud second-opinion client, or None unless enabled and its API key env var is set.
+
+    api_key_env null means the endpoint holds the key itself (the LLM gateway, ADR 0008).
+    """
+    key = os.environ.get(cloud.api_key_env) if cloud.api_key_env else "none"
     if not cloud.enabled or not key:
         return None
     if cloud.provider == "anthropic":
-        client = ClaudeClient(cloud.model, key, cloud.timeout_s, effort=cloud.effort, name=cloud.name, kind="cloud")
+        client = ClaudeClient(cloud.model, key if cloud.api_key_env else None, cloud.timeout_s, effort=cloud.effort,
+                              name=cloud.name, kind="cloud")
     else:
         client = LLMClient(cloud.base_url, cloud.model, key, cloud.timeout_s, llm.temperature, llm.max_tokens,
                            name=cloud.name, kind="cloud", structured_output=cloud.structured_output)

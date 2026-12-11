@@ -1,0 +1,18 @@
+# Copilot config for `docker compose --profile copilot` (compose.yaml): no cluster, model calls through the
+# gateway. Send alerts to http://localhost:8080/webhook/alertmanager. For a real setup start from
+# config.example.yaml.
+environment:
+  name: compose
+  kind: lab
+kubernetes:
+  enabled: false
+llm:
+  base_url: http://agentgateway:4000/v1
+  model: qwen2.5:7b-instruct
+gateway:
+  enabled: true
+  url: http://agentgateway:4000
+  metrics_url: http://agentgateway:15020/metrics
+output_dir: /data
+audit_path: /data/audit.jsonl
+store_path: /data/aiops.db

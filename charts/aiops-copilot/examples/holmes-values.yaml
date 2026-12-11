@@ -1,4 +1,4 @@
-# HolmesGPT next to the copilot, using the same in-cluster Ollama; Claude optional.
+# HolmesGPT next to the copilot, using the same in-cluster models through the LLM gateway; Claude optional.
 #   helm repo add robusta https://robusta-charts.storage.googleapis.com && helm repo update
 #   helm upgrade --install holmes robusta/holmes -n aiops -f charts/aiops-copilot/examples/holmes-values.yaml
 # Then in the copilot's values: config.investigation.escalation: holmesgpt (docs/holmesgpt.md).
@@ -7,9 +7,11 @@
 # The copilot sends {"model": "local"} or {"model": "claude"} with each request.
 modelList:
   local:
-    # Any OpenAI-compatible server: the copilot chart's Ollama, vLLM or llama.cpp.
+    # The copilot chart's LLM gateway (ADR 0008), so HolmesGPT's calls show up in the same per-model usage.
+    # The model must be one the gateway serves (ollama.models or gateway.models). With gateway.enabled false:
+    # http://aiops-copilot-ollama.aiops.svc:11434/v1
     model: openai/qwen2.5:7b-instruct
-    api_base: http://aiops-copilot-ollama.aiops.svc:11434/v1
+    api_base: http://aiops-copilot-gateway.aiops.svc:4000/v1
     api_key: local
     temperature: 0
   # Uncomment only after the organisation approved sending incident data to Anthropic.

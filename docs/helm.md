@@ -43,7 +43,38 @@ for the model download (`kubectl -n aiops logs -f job/aiops-copilot-ollama-pull-
 | Deployment, Service, ConfigMap, PVC | The copilot; SQLite, audit log and proposals on the volume |
 | ServiceAccount + ClusterRole (get/list/watch) | Read-only cluster access; `aiops-copilot doctor` proves it |
 | NetworkPolicy | Only its namespace and the listed namespaces (Alertmanager, ingress) reach it |
+| Agentgateway Deployment, Service, ConfigMap (default on) | LLM gateway in front of every model; see below |
 | Ollama Deployment, Service, PVC, pull Job | Local model inside the cluster; `ollama.gpu.enabled` adds `nvidia.com/gpu` |
 | PostgreSQL StatefulSet + Secret (optional) | pgvector knowledge base; password generated once and kept |
 | Ingress (optional) | Refused unless `config.auth.enabled` |
 | init container (optional) | Clones the GitOps repository so proposals render as diffs or PRs |
+
+## LLM gateway (Agentgateway)
+
+`gateway.enabled` (default `true`) runs [Agentgateway](https://agentgateway.dev) as one OpenAI-compatible
+endpoint in front of every model ([ADR 0008](adr/0008-llm-gateway.md)). The copilot's `llm.base_url`,
+`local_llms[].base_url` and the embedding `base_url` point at it when left empty, and the model name in the
+request picks the backend:
+
+- every `ollama.models` entry and `ollama.embeddingModel` is added automatically under its own name;
+- more local servers (vLLM, llama.cpp, a second Ollama) go in `gateway.models`;
+- `gateway.cloud.enabled` routes the cloud second opinion through it too (set `config.cloud.enabled: true`
+  as well). The copilot still anonymises the summary first, and only the gateway pod gets the cloud key.
+
+```yaml
+gateway:
+  models:
+    - {name: qwen3-30b-a3b, provider: openAI, baseUrl: "http://vllm.llm.svc:8000/v1", model: Qwen/Qwen3-30B-A3B}
+config:
+  local_llms:
+    - {name: qwen3-30b, model: qwen3-30b-a3b}   # base_url filled in: the gateway
+```
+
+Token usage, latency, errors and (with a cost catalog) cost per model are on `:15020/metrics`
+(`agentgateway_gen_ai_*`). The pod has `prometheus.io/*` annotations; with the Prometheus Operator set
+`gateway.metrics.serviceMonitor.enabled: true`. The UI's **Models** page shows the same numbers per model.
+Policies, rate limits and guardrails can be added with `gateway.extraConfig`, which is merged into the
+generated config. `gateway.enabled: false` goes back to calling Ollama directly.
+
+Outside Kubernetes, `compose.yaml` runs the same gateway (`docker compose up -d`).
+

@@ -39,7 +39,9 @@ class CloudConfig(BaseModel):
     # Any OpenAI-compatible endpoint the organisation has approved (in-country provider, Azure, ...).
     base_url: str = "https://api.openai.com/v1"
     model: str = "gpt-4.1-mini"
-    api_key_env: str = "AIOPS_CLOUD_API_KEY"
+    # Env var holding the API key. null = the endpoint needs no key from the copilot, e.g. the LLM gateway,
+    # which holds the cloud key itself (Helm: gateway.cloud.enabled).
+    api_key_env: str | None = "AIOPS_CLOUD_API_KEY"
     timeout_s: float = 60.0
     structured_output: Literal["json_schema", "json_object"] = "json_schema"  # provider openai only
     # Ask the cloud only when min(final confidence, evidence score) is below this.
@@ -49,6 +51,20 @@ class CloudConfig(BaseModel):
     # Alert label that marks data classification; these values never leave the organisation.
     classification_label: str = "data_classification"
     local_only_classifications: list[str] = Field(default_factory=lambda: ["restricted", "confidential"])
+
+
+class GatewayConfig(BaseModel):
+    """The LLM gateway (Agentgateway) in front of the models, ADR 0008.
+
+    Model traffic goes through it because llm.base_url (and local_llms, embeddings, cloud) point at it; this
+    block only tells the copilot where its metrics are, for the per-model usage view on the Models page.
+    The Helm chart fills it in when gateway.enabled.
+    """
+
+    enabled: bool = False
+    url: str | None = None  # e.g. http://aiops-copilot-gateway.aiops.svc:4000 (shown in the UI)
+    metrics_url: str | None = None  # Prometheus endpoint, e.g. http://...-gateway.aiops.svc:15020/metrics
+    timeout_s: float = 5.0
 
 
 class HttpAuth(BaseModel):
@@ -731,6 +747,8 @@ class Settings(BaseModel):
     # More local models, tried in order when the one before fails or times out.
     local_llms: list[LLMConfig] = Field(default_factory=list)
     cloud: CloudConfig = Field(default_factory=CloudConfig)
+    # LLM gateway in front of the models (ADR 0008); per-model usage from its metrics.
+    gateway: GatewayConfig = Field(default_factory=GatewayConfig)
     prometheus: PrometheusConfig = Field(default_factory=PrometheusConfig)
     loki: LokiConfig = Field(default_factory=LokiConfig)
     kubernetes: KubernetesConfig = Field(default_factory=KubernetesConfig)
@@ -828,6 +846,8 @@ _ENV_OVERRIDES = {
     "AIOPS_LLM_BASE_URL": ("llm", "base_url"),
     "AIOPS_LLM_MODEL": ("llm", "model"),
     "AIOPS_CLOUD_ENABLED": ("cloud", "enabled"),
+    "AIOPS_GATEWAY_URL": ("gateway", "url"),
+    "AIOPS_GATEWAY_METRICS_URL": ("gateway", "metrics_url"),
     "AIOPS_PROMETHEUS_URL": ("prometheus", "url"),
     "AIOPS_LOKI_URL": ("loki", "url"),
     "AIOPS_AUTONOMY_LEVEL": ("policy", "autonomy_level"),
@@ -867,4 +887,6 @@ def load_settings(path: str | os.PathLike | None = None) -> Settings:
     for env, (section, key) in _ENV_OVERRIDES.items():
         if env in os.environ:
             data.setdefault(section, {})[key] = os.environ[env]
+    if os.environ.get("AIOPS_GATEWAY_METRICS_URL"):
+        data["gateway"].setdefault("enabled", True)  # naming the gateway's metrics turns the usage view on
     return Settings.model_validate(data)

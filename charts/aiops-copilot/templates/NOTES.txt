@@ -16,6 +16,12 @@ Login is on. Add a user (hash printed by the image itself):
   kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "aiops.fullname" . }} -- aiops-copilot hash-password --password '<password>'
   then set config.auth.users in your values, or configure config.auth.ldap for LDAP / Active Directory.
 {{- end }}
+{{- if .Values.gateway.enabled }}
+
+LLM gateway: Agentgateway at {{ include "aiops.gatewayUrl" . }} (OpenAI-compatible, /v1). Every model call
+  goes through it; per-model usage is on the UI's Models page, metrics on :{{ .Values.gateway.metrics.port }}/metrics.
+  Add vLLM / llama.cpp / cloud backends under gateway.models and gateway.cloud.
+{{- end }}
 {{- if .Values.ollama.enabled }}
 
 Local model: Ollama at {{ include "aiops.ollamaUrl" . }} (models: {{ join ", " .Values.ollama.models }}).

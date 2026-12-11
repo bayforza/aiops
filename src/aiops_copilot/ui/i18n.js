@@ -118,6 +118,11 @@
     "Configured": "Tanımlı", "Name": "Ad", "No local model (rules only)": "Yerel model yok (yalnızca kurallar)",
     "second opinion": "ikinci görüş", "cloud": "bulut", "off": "kapalı", "Accuracy by answering model": "Yanıtlayan modele göre doğruluk",
     "Success": "Başarı", "Avg tokens in": "Ort. giriş token", "Avg tokens out": "Ort. çıkış token", "No model calls yet": "Henüz model çağrısı yok",
+    "LLM gateway usage": "LLM gateway kullanımı", "Provider": "Sağlayıcı", "Requests": "İstekler",
+    "Every model call goes through Agentgateway.": "Tüm model çağrıları Agentgateway üzerinden geçer.", "Avg latency": "Ort. gecikme", "Tokens in": "Giriş token", "Tokens out": "Çıkış token", "Cost": "Maliyet",
+    "Totals since the gateway started.": "Gateway başladığından beri toplamlar.",
+    "No requests through the gateway yet": "Gateway üzerinden henüz istek yok",
+    "gateway metrics unreachable": "gateway metriklerine ulaşılamıyor",
     "Root causes and fixes the copilot learned from verified incidents and operator ratings":
       "Copilot'un doğrulanmış incident'lardan ve operatör oylarından öğrendiği kök nedenler ve düzeltmeler",
     "Worked": "İşe yaradı", "Failed": "Başarısız", "Answer from memory": "Hafızadan yanıt", "Updated": "Güncellendi", "not yet": "henüz değil",

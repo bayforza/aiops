@@ -634,6 +634,7 @@ async function viewNotifications() {
 // ---------- models ----------
 async function viewModels() {
   const [s, i] = [await api("/api/stats"), state.info || (await api("/api/info"))];
+  const gw = i.gateway && i.gateway.enabled ? await api("/api/gateway").catch(() => ({ enabled: true, models: [], error: "gateway metrics unreachable" })) : null;
   $app.innerHTML = `
     <div class="pagehead"><h1>Models</h1><span class="sub">Local models are tried in order; the cloud is asked only when the local evidence is weak</span></div>
     <div class="grid two">
@@ -650,7 +651,21 @@ async function viewModels() {
           ${s.models.map((m) => `<tr><td>${badge(kindLabel[m.kind] || m.kind, `b-${m.kind}`)} <span class="mono">${esc(m.name)}</span></td><td class="num">${m.calls}</td><td class="num">${pct(m.success_rate)}</td><td class="num">${ms(m.latency_ms.p50)}</td><td class="num">${ms(m.latency_ms.p95)}</td><td class="num">${ms(m.latency_ms.max)}</td><td class="num">${m.avg_prompt_tokens == null ? "–" : Math.round(m.avg_prompt_tokens)}</td><td class="num">${m.avg_completion_tokens == null ? "–" : Math.round(m.avg_completion_tokens)}</td></tr>`).join("")}
         </tbody></table></div>` : '<div class="empty">No model calls yet</div>'}
       </div>
+      ${gw ? gatewayCard(gw) : ""}
     </div>`;
+}
+
+// Per-model usage from the LLM gateway's metrics (ADR 0008): all traffic through it, since it started.
+function gatewayCard(gw) {
+  const n = (x) => (x == null ? "–" : Number(x).toLocaleString());
+  const usd = (x) => (x == null ? "–" : `$${Number(x).toFixed(x > 0 && x < 0.01 ? 4 : 2)}`);
+  const rows = gw.models || [];
+  return `<div class="card" style="grid-column:1/-1"><h2>LLM gateway usage</h2>
+    <p class="muted"><span>Every model call goes through Agentgateway.</span> ${gw.url ? `<span class="mono">${esc(gw.url)}</span> ` : ""}<span>Totals since the gateway started.</span></p>
+    ${gw.error ? `<div class="empty">${esc(gw.error)}</div>` : rows.length ? `<div class="tablewrap"><table><thead><tr><th>Model</th><th>Provider</th><th class="num">Requests</th><th class="num">Errors</th><th class="num">Avg latency</th><th class="num">Tokens in</th><th class="num">Tokens out</th><th class="num">Cost</th></tr></thead><tbody>
+      ${rows.map((m) => `<tr><td class="mono">${esc(m.model)}</td><td>${m.providers.map((p) => `<span class="chip">${esc(p)}</span>`).join("") || "–"}</td><td class="num">${n(m.requests)}</td><td class="num">${m.errors ? `${n(m.errors)} (${pct(m.error_rate, 1)})` : "0"}</td><td class="num">${ms(m.avg_latency_ms)}</td><td class="num">${n(m.input_tokens)}</td><td class="num">${n(m.output_tokens)}</td><td class="num">${usd(m.cost_usd)}</td></tr>`).join("")}
+    </tbody></table></div>` : '<div class="empty">No requests through the gateway yet</div>'}
+  </div>`;
 }
 
 // ---------- router ----------

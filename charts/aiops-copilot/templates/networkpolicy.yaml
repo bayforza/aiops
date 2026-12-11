@@ -45,4 +45,36 @@ spec:
       ports:
         - port: 11434
 {{- end }}
+{{- if .Values.gateway.enabled }}
+---
+# The LLM gateway: the copilot (and HolmesGPT in this namespace) send model calls; Prometheus in the listed
+# namespaces scrapes the metrics port.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "aiops.fullname" . }}-gateway
+  labels: {{- include "aiops.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: gateway
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {}
+      ports:
+        - port: {{ .Values.gateway.port }}
+        - port: {{ .Values.gateway.metrics.port }}
+    {{- with .Values.networkPolicy.allowNamespaces }}
+    - from:
+        {{- range . }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ . }}
+        {{- end }}
+      ports:
+        - port: {{ $.Values.gateway.metrics.port }}
+    {{- end }}
+{{- end }}
 {{- end }}

@@ -1,0 +1,25 @@
+# yaml-language-server: $schema=https://agentgateway.dev/schema/config
+# Agentgateway config for compose.yaml. Any model name is passed through to Ollama on the host (or the
+# ollama service, which publishes the same port). Add backends below; the request's model name picks one.
+config:
+  adminAddr: 127.0.0.1:15000
+  statsAddr: 0.0.0.0:15020
+  readinessAddr: 0.0.0.0:15021
+gateways:
+  default:
+    port: 4000
+llm:
+  gateways: [default]
+  models:
+    # vLLM / llama.cpp server / another Ollama: any OpenAI-compatible server.
+    # - name: qwen3-30b-a3b
+    #   provider: openAI
+    #   params: {baseUrl: "http://vllm.example.local:8000/v1", model: Qwen/Qwen3-30B-A3B, apiKey: local}
+    # Optional cloud second opinion (config: cloud.base_url http://agentgateway:4000/v1, cloud.model cloud,
+    # cloud.api_key_env null). The copilot anonymises the summary before it gets here.
+    # - name: cloud
+    #   provider: openAI
+    #   params: {model: gpt-4.1-mini, apiKey: $AIOPS_CLOUD_API_KEY}
+    - name: "*"
+      provider: openAI
+      params: {baseUrl: "http://host.docker.internal:11434/v1", apiKey: local}
